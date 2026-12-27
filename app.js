@@ -12,6 +12,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 
 const STORAGE_KEY = "escala_5x2_clt_v5";
+const LEGACY_STORAGE_KEY = "escala_5x2_clt_v4";
 const DOC_REF = doc(db, "escalas", "semana-atual");
 const DIAS = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
 const DIAS_CURTOS = ["D", "S", "T", "Q", "Q", "S", "S"];
@@ -27,6 +28,68 @@ let filtroSetor = "TODOS";
 let carregadoDaNuvem = false;
 let unsubscribeFirestore = null;
 let estado = carregarEstadoLocal();
+
+// Proteção contra XSS em textos inseridos via innerHTML/atributos
+function escaparHTML(valor) {
+  return String(valor ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+// Proteção contra CSV Injection (fórmulas no Excel/Google Sheets)
+function escaparCSV(valor) {
+  let texto = String(valor ?? "");
+  if (/^[=+\-@\t\r]/.test(texto)) {
+    texto = `'${texto}`;
+  }
+  if (/[;"\n\r]/.test(texto)) {
+    texto = `"${texto.replace(/"/g, '""')}"`;
+  }
+  return texto;
+}
+
+function criarEstadoVazio() {
+  const inicio = obterProximaSegunda();
+  return {
+    dataInicio: inicio,
+    mesRef: inicio.slice(0, 7),
+    feriados: [],
+    setores: [],
+    funcionarios: [],
+    proximoId: 1,
+  };
+}
+
+function limparSessaoVisual() {
+  localStorage.removeItem(STORAGE_KEY);
+  localStorage.removeItem(LEGACY_STORAGE_KEY);
+  editandoId = null;
+  filtroSetor = "TODOS";
+  carregadoDaNuvem = false;
+  estado = criarEstadoVazio();
+
+  const idsParaLimpar = [
+    "listaSetores",
+    "listaFeriados",
+    "theadEscala",
+    "tbodyEscala",
+    "painelAlertas",
+    "folhaA4",
+    "resumoGeral",
+  ];
+  idsParaLimpar.forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.innerHTML = "";
+  });
+
+  const modalA4 = document.getElementById("modalA4");
+  if (modalA4) modalA4.hidden = true;
+  const modalEdit = document.getElementById("modalEditarFunc");
+  if (modalEdit) modalEdit.hidden = true;
+}
 
 function atualizarStatusNuvem(texto, tipo = "") {
   const el = document.getElementById("statusNuvem");
@@ -182,7 +245,7 @@ function migrarFormatoSeNecessario(dados) {
 }
 
 function carregarEstadoLocal() {
-  const salvo = localStorage.getItem(STORAGE_KEY) || localStorage.getItem("escala_5x2_clt_v4");
+  const salvo = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
   if (salvo) {
     try {
       return migrarFormatoSeNecessario(JSON.parse(salvo));
@@ -235,6 +298,7 @@ async function salvarEstado() {
     await setDoc(DOC_REF, {
       ...estado,
       atualizadoEm: new Date().toISOString(),
+      atualizadoPor: auth.currentUser?.email || "",
     });
     atualizarStatusNuvem("Sincronizado com Firebase", "ok");
   } catch (err) {
@@ -654,48 +718,51 @@ function renderizar() {
       const { sem, sab, totalMin } = calcularHorasPeriodo(func, diasSemana);
       const emEdicao = editandoId === func.id;
       const setorOptions = setoresOrdenados
-        .map((s) => `<option value="${s}" ${s === func.setor ? "selected" : ""}>${s}</option>`)
+        .map((s) => `<option value="${escaparHTML(s)}" ${s === func.setor ? "selected" : ""}>${escaparHTML(s)}</option>`)
         .join("");
 
       const tr = document.createElement("tr");
       if (func.foraEscala && diasSemana.every((iso) => estaForaNoDia(func, iso))) {
         tr.classList.add("row-fora");
       }
+      const foraTxtEsc = escaparHTML(textoForaEscala(func));
       const foraHtml = func.foraEscala
-        ? `<span class="fora-tag">${textoForaEscala(func)}</span>`
+        ? `<span class="fora-tag">${foraTxtEsc}</span>`
         : "";
+      const nomeEsc = escaparHTML(func.nome);
+      const setorEsc = escaparHTML(func.setor);
 
       tr.innerHTML = `
-        <td class="left">${emEdicao ? `<select class="select-inline" data-edit="setor">${setorOptions}</select>` : func.setor}</td>
+        <td class="left">${emEdicao ? `<select class="select-inline" data-edit="setor">${setorOptions}</select>` : setorEsc}</td>
         <td class="left">${emEdicao
-          ? `<input type="text" class="input-inline" data-edit="nome" value="${func.nome.replace(/"/g, "&quot;")}" />`
-          : `<button type="button" class="nome-link" data-modal-edit="${func.id}" title="Clique para editar funcionário, horários ou afastamento">${func.nome}</button>${foraHtml}`
+          ? `<input type="text" class="input-inline" data-edit="nome" value="${nomeEsc}" />`
+          : `<button type="button" class="nome-link" data-modal-edit="${func.id}" title="Clique para editar funcionário, horários ou afastamento">${nomeEsc}</button>${foraHtml}`
         }</td>
-        <td>${emEdicao ? `<select class="select-inline" data-edit="regime"><option value="42" ${func.regime === 42 ? "selected" : ""}>42h</option><option value="40" ${func.regime === 40 ? "selected" : ""}>40h</option></select>` : `${func.regime}h`}</td>
+        <td>${emEdicao ? `<select class="select-inline" data-edit="regime"><option value="42" ${func.regime === 42 ? "selected" : ""}>42h</option><option value="40" ${func.regime === 40 ? "selected" : ""}>40h</option></select>` : `${escaparHTML(func.regime)}h`}</td>
         <td class="horario-cell">${
           emEdicao
             ? `<div class="edit-grid">
-                 <input type="time" data-edit="entrada" value="${func.entrada}" />
-                 <input type="time" data-edit="intInicio" value="${func.intInicio}" />
-                 <input type="time" data-edit="intFim" value="${func.intFim}" />
-                 <input type="time" data-edit="saida" value="${func.saida}" />
+                 <input type="time" data-edit="entrada" value="${escaparHTML(func.entrada)}" />
+                 <input type="time" data-edit="intInicio" value="${escaparHTML(func.intInicio)}" />
+                 <input type="time" data-edit="intFim" value="${escaparHTML(func.intFim)}" />
+                 <input type="time" data-edit="saida" value="${escaparHTML(func.saida)}" />
                </div>`
-            : `${func.entrada}–${func.saida}<br><small>Int: ${func.intInicio}–${func.intFim} (${minParaTexto(sem.intervaloMin)})</small>`
+            : `${escaparHTML(func.entrada)}–${escaparHTML(func.saida)}<br><small>Int: ${escaparHTML(func.intInicio)}–${escaparHTML(func.intFim)} (${minParaTexto(sem.intervaloMin)})</small>`
         }</td>
         <td class="horario-cell">${
           emEdicao
             ? `<div class="edit-grid">
-                 <input type="time" data-edit="sabEntrada" value="${func.sabEntrada}" />
-                 <input type="time" data-edit="sabIntInicio" value="${func.sabIntInicio}" />
-                 <input type="time" data-edit="sabIntFim" value="${func.sabIntFim}" />
-                 <input type="time" data-edit="sabSaida" value="${func.sabSaida}" />
+                 <input type="time" data-edit="sabEntrada" value="${escaparHTML(func.sabEntrada)}" />
+                 <input type="time" data-edit="sabIntInicio" value="${escaparHTML(func.sabIntInicio)}" />
+                 <input type="time" data-edit="sabIntFim" value="${escaparHTML(func.sabIntFim)}" />
+                 <input type="time" data-edit="sabSaida" value="${escaparHTML(func.sabSaida)}" />
                </div>`
-            : `${func.sabEntrada}–${func.sabSaida}<br><small>Int: ${func.sabIntInicio}–${func.sabIntFim} (${minParaTexto(sab.intervaloMin)})</small>`
+            : `${escaparHTML(func.sabEntrada)}–${escaparHTML(func.sabSaida)}<br><small>Int: ${escaparHTML(func.sabIntInicio)}–${escaparHTML(func.sabIntFim)} (${minParaTexto(sab.intervaloMin)})</small>`
         }</td>
         <td>${minParaTexto(sem.trabalhadoMin)}<br><small>Sáb: ${minParaTexto(sab.trabalhadoMin)}</small></td>
         ${diasSemana.map((iso, idx) => {
           if (estaForaNoDia(func, iso)) {
-            return `<td class="cell-fora" title="${textoForaEscala(func)}">—</td>`;
+            return `<td class="cell-fora" title="${foraTxtEsc}">—</td>`;
           }
           const val = getStatusDia(func, iso);
           if (idx === 6) return `<td class="cell-locked" title="Domingo fixo (DSR)">F</td>`;
@@ -737,22 +804,25 @@ function renderizar() {
       if (func.foraEscala && diasMes.every((iso) => estaForaNoDia(func, iso))) {
         tr.classList.add("row-fora");
       }
+      const foraTxtEsc = escaparHTML(textoForaEscala(func));
       const foraHtml = func.foraEscala
-        ? `<span class="fora-tag">${textoForaEscala(func)}</span>`
+        ? `<span class="fora-tag">${foraTxtEsc}</span>`
         : "";
+      const nomeEsc = escaparHTML(func.nome);
+      const setorEsc = escaparHTML(func.setor);
 
       tr.innerHTML = `
         <td class="left col-sticky">
-          <button type="button" class="nome-link" data-modal-edit="${func.id}" title="Clique para editar funcionário, Acordo/CCT ou afastamento">${func.nome}</button>${foraHtml}
+          <button type="button" class="nome-link" data-modal-edit="${func.id}" title="Clique para editar funcionário, Acordo/CCT ou afastamento">${nomeEsc}</button>${foraHtml}
         </td>
-        <td class="left">${func.setor}</td>
+        <td class="left">${setorEsc}</td>
         <td class="horario-compacto">
-          Seg–Sex: ${func.entrada}–${func.saida} (${func.intInicio}–${func.intFim})<br>
-          <small>Sáb: ${func.sabEntrada}–${func.sabSaida} (${func.sabIntInicio}–${func.sabIntFim})</small>
+          Seg–Sex: ${escaparHTML(func.entrada)}–${escaparHTML(func.saida)} (${escaparHTML(func.intInicio)}–${escaparHTML(func.intFim)})<br>
+          <small>Sáb: ${escaparHTML(func.sabEntrada)}–${escaparHTML(func.sabSaida)} (${escaparHTML(func.sabIntInicio)}–${escaparHTML(func.sabIntFim)})</small>
         </td>
         ${diasMes.map((iso) => {
           if (estaForaNoDia(func, iso)) {
-            return `<td class="cell-fora" title="${textoForaEscala(func)}">—</td>`;
+            return `<td class="cell-fora" title="${foraTxtEsc}">—</td>`;
           }
           const val = getStatusDia(func, iso);
           if (diaSemanaIndex(iso) === 6) return `<td class="cell-locked" title="${formatarDataBR(iso)} — Domingo fixo">F</td>`;
@@ -773,7 +843,7 @@ function renderizar() {
   auditarEscala().forEach((a) => {
     const div = document.createElement("div");
     div.className = `alerta alerta-${a.tipo}`;
-    div.innerHTML = `<strong>${a.titulo}</strong>${a.texto}`;
+    div.innerHTML = `<strong>${escaparHTML(a.titulo)}</strong>${escaparHTML(a.texto)}`;
     if (a.confirmar42Id) {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -810,12 +880,14 @@ function gerarFolhaA4() {
       ? `<tr><td colspan="11">Nenhum funcionário cadastrado.</td></tr>`
       : visiveis.map((f) => {
           const todoFora = diasSemana.every((iso) => estaForaNoDia(f, iso));
+          const nomeEsc = escaparHTML(f.nome);
+          const foraEsc = escaparHTML(textoForaEscala(f));
           return `
             <tr${todoFora ? ' class="row-fora"' : ""}>
-              <td class="left"><strong>${f.nome}</strong>${f.foraEscala ? `<br><small style="color:#9a3412;">${textoForaEscala(f)}</small>` : ""}</td>
-              <td>${f.regime}h</td>
-              <td>${f.entrada}–${f.saida} (Int: ${f.intInicio}–${f.intFim})</td>
-              <td>${f.sabEntrada}–${f.sabSaida} (Int: ${f.sabIntInicio}–${f.sabIntFim})</td>
+              <td class="left"><strong>${nomeEsc}</strong>${f.foraEscala ? `<br><small style="color:#9a3412;">${foraEsc}</small>` : ""}</td>
+              <td>${escaparHTML(f.regime)}h</td>
+              <td>${escaparHTML(f.entrada)}–${escaparHTML(f.saida)} (Int: ${escaparHTML(f.intInicio)}–${escaparHTML(f.intFim)})</td>
+              <td>${escaparHTML(f.sabEntrada)}–${escaparHTML(f.sabSaida)} (Int: ${escaparHTML(f.sabIntInicio)}–${escaparHTML(f.sabIntFim)})</td>
               ${diasSemana.map((iso, i) => {
                 if (estaForaNoDia(f, iso)) return `<td class="cell-fora">—</td>`;
                 const val = getStatusDia(f, iso);
@@ -842,7 +914,7 @@ function gerarFolhaA4() {
   } else {
     const diasMes = obterDiasDoMes(estado.mesRef);
     const [ano, mes] = estado.mesRef.split("-");
-    periodoTxt = `Mês ${mes}/${ano}`;
+    periodoTxt = `Mês ${escaparHTML(mes)}/${escaparHTML(ano)}`;
     const totalCols = diasMes.length + 2;
 
     const cabDias = diasMes.map((iso) => {
@@ -856,12 +928,14 @@ function gerarFolhaA4() {
       ? `<tr><td colspan="${totalCols}">Nenhum funcionário cadastrado.</td></tr>`
       : visiveis.map((f) => {
           const todoFora = diasMes.every((iso) => estaForaNoDia(f, iso));
+          const nomeEsc = escaparHTML(f.nome);
+          const foraEsc = escaparHTML(textoForaEscala(f));
           return `
             <tr${todoFora ? ' class="row-fora"' : ""}>
-              <td class="left"><strong>${f.nome}</strong>${f.foraEscala ? `<br><small style="color:#9a3412;">${textoForaEscala(f)}</small>` : ""}</td>
+              <td class="left"><strong>${nomeEsc}</strong>${f.foraEscala ? `<br><small style="color:#9a3412;">${foraEsc}</small>` : ""}</td>
               <td class="horario-compacto-a4">
-                ${f.entrada}–${f.saida} (${f.intInicio}–${f.intFim})<br>
-                Sáb: ${f.sabEntrada}–${f.sabSaida} (${f.sabIntInicio}–${f.sabIntFim})
+                ${escaparHTML(f.entrada)}–${escaparHTML(f.saida)} (${escaparHTML(f.intInicio)}–${escaparHTML(f.intFim)})<br>
+                Sáb: ${escaparHTML(f.sabEntrada)}–${escaparHTML(f.sabSaida)} (${escaparHTML(f.sabIntInicio)}–${escaparHTML(f.sabIntFim)})
               </td>
               ${diasMes.map((iso) => {
                 if (estaForaNoDia(f, iso)) return `<td class="cell-fora">—</td>`;
@@ -888,7 +962,10 @@ function gerarFolhaA4() {
     `;
   }
 
-  const subFiltro = filtroSetor === "TODOS" ? `${setoresNoPrint.length} setor(es)` : `Setor: ${filtroSetor}`;
+  const subFiltro = filtroSetor === "TODOS"
+    ? `${setoresNoPrint.length} setor(es)`
+    : `Setor: ${escaparHTML(filtroSetor)}`;
+
   folha.innerHTML = `
     <div class="a4-header">
       <div>
@@ -1276,7 +1353,7 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-// Exportar CSV
+// Exportar CSV (com proteção contra CSV Injection)
 document.getElementById("btnExportar").addEventListener("click", () => {
   const listaISO = modoVisao === "mensal" ? obterDiasDoMes(estado.mesRef) : obterDiasDaSemana(estado.dataInicio);
   const header = [
@@ -1285,7 +1362,7 @@ document.getElementById("btnExportar").addEventListener("click", () => {
     "Sab_Entrada", "Sab_IntInicio", "Sab_IntFim", "Sab_Saida",
     ...listaISO.map(formatarDiaMes),
     "Horas"
-  ].join(";");
+  ].map(escaparCSV).join(";");
 
   const linhas = funcionariosVisiveis().map((f) => {
     const { totalMin } = calcularHorasPeriodo(f, listaISO);
@@ -1299,7 +1376,7 @@ document.getElementById("btnExportar").addEventListener("click", () => {
       f.sabEntrada, f.sabIntInicio, f.sabIntFim, f.sabSaida,
       ...listaISO.map((iso) => (estaForaNoDia(f, iso) ? "—" : getStatusDia(f, iso))),
       minParaTexto(totalMin),
-    ].join(";");
+    ].map(escaparCSV).join(";");
   });
 
   const sufixo = modoVisao === "mensal" ? estado.mesRef : estado.dataInicio;
@@ -1353,17 +1430,10 @@ document.getElementById("inputImportarJson").addEventListener("change", (e) => {
 document.getElementById("btnLimpar").addEventListener("click", () => {
   if (!confirm("Apagar todos os setores, feriados e funcionários cadastrados?")) return;
   localStorage.removeItem(STORAGE_KEY);
+  localStorage.removeItem(LEGACY_STORAGE_KEY);
   editandoId = null;
   filtroSetor = "TODOS";
-  const inicio = obterProximaSegunda();
-  estado = {
-    dataInicio: inicio,
-    mesRef: inicio.slice(0, 7),
-    feriados: [],
-    setores: [],
-    funcionarios: [],
-    proximoId: 1,
-  };
+  estado = criarEstadoVazio();
   salvarEstado();
   renderizar();
 });
@@ -1413,6 +1483,7 @@ document.getElementById("formLogin").addEventListener("submit", async (e) => {
 
   try {
     await signInWithEmailAndPassword(auth, email, senha);
+    document.getElementById("loginSenha").value = "";
   } catch (err) {
     console.error(err);
     mostrarMsgLogin("E-mail ou senha inválidos.", "erro");
@@ -1437,12 +1508,13 @@ document.getElementById("btnEsqueciSenha").addEventListener("click", async () =>
   }
 });
 
-// Logout
+// Logout com limpeza de cache local e interface
 document.getElementById("btnSair").addEventListener("click", async () => {
   if (unsubscribeFirestore) {
     unsubscribeFirestore();
     unsubscribeFirestore = null;
   }
+  limparSessaoVisual();
   await signOut(auth);
 });
 
@@ -1459,8 +1531,14 @@ onAuthStateChanged(auth, (user) => {
     userBadge.hidden = !user.email;
     iniciarSincronizacao();
   } else {
+    if (unsubscribeFirestore) {
+      unsubscribeFirestore();
+      unsubscribeFirestore = null;
+    }
+    limparSessaoVisual();
     telaLogin.hidden = false;
     btnSair.hidden = true;
+    userBadge.textContent = "";
     userBadge.hidden = true;
     atualizarStatusNuvem("Aguardando login...");
   }
