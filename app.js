@@ -6,14 +6,15 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import {
   signInWithEmailAndPassword,
+  sendPasswordResetEmail,
   signOut,
   onAuthStateChanged
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 
-const STORAGE_KEY = "escala_5x2_clt_v4";
+const STORAGE_KEY = "escala_5x2_clt_v5";
 const DOC_REF = doc(db, "escalas", "semana-atual");
 const DIAS = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
-const DIAS_CURTOS = ["D", "S", "T", "Q", "Q", "S", "S"]; // índice getDay(): 0=Dom .. 6=Sáb
+const DIAS_CURTOS = ["D", "S", "T", "Q", "Q", "S", "S"];
 
 const REGIME_MINUTOS_DIA = {
   42: 504, // 8h24/dia * 5 = 42h
@@ -22,6 +23,7 @@ const REGIME_MINUTOS_DIA = {
 
 let editandoId = null;
 let modoVisao = "semanal"; // "semanal" | "mensal"
+let filtroSetor = "TODOS";
 let carregadoDaNuvem = false;
 let unsubscribeFirestore = null;
 let estado = carregarEstadoLocal();
@@ -46,10 +48,7 @@ function obterMesAtual() {
 }
 
 function toISO(dt) {
-  const a = dt.getFullYear();
-  const m = String(dt.getMonth() + 1).padStart(2, "0");
-  const d = String(dt.getDate()).padStart(2, "0");
-  return `${a}-${m}-${d}`;
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
 }
 
 function parseISO(iso) {
@@ -76,9 +75,8 @@ function formatarDiaMes(iso) {
 }
 
 function diaSemanaIndex(iso) {
-  // Converte JS getDay() (0=Dom..6=Sáb) para nosso padrão (0=Seg..5=Sáb, 6=Dom)
   const g = parseISO(iso).getDay();
-  return g === 0 ? 6 : g - 1;
+  return g === 0 ? 6 : g - 1; // 0=Seg .. 5=Sáb, 6=Dom
 }
 
 function obterDiasDaSemana(dataInicioISO) {
@@ -96,21 +94,17 @@ function obterDiasDoMes(mesYYYYMM) {
 }
 
 function obterSegundasDoMes(mesYYYYMM) {
-  const dias = obterDiasDoMes(mesYYYYMM);
-  const segundas = [];
-  dias.forEach((iso) => {
-    if (diaSemanaIndex(iso) === 0) segundas.push(iso);
-  });
-  return segundas;
+  return obterDiasDoMes(mesYYYYMM).filter((iso) => diaSemanaIndex(iso) === 0);
+}
+
+function isFeriado(iso) {
+  return Array.isArray(estado.feriados) && estado.feriados.includes(iso);
 }
 
 function getStatusDia(func, iso) {
-  if (diaSemanaIndex(iso) === 6) return "F"; // Domingo sempre fixo
+  if (diaSemanaIndex(iso) === 6) return "F";
   if (func.agenda && func.agenda[iso]) return func.agenda[iso];
-  if (Array.isArray(func.dias)) {
-    const idx = diaSemanaIndex(iso);
-    if (func.dias[idx]) return func.dias[idx];
-  }
+  if (isFeriado(iso)) return "FE";
   return "T";
 }
 
@@ -131,6 +125,13 @@ function ordenarFuncionarios(lista) {
   );
 }
 
+function funcionariosVisiveis() {
+  const base = filtroSetor === "TODOS"
+    ? estado.funcionarios
+    : estado.funcionarios.filter((f) => f.setor === filtroSetor);
+  return ordenarFuncionarios(base);
+}
+
 function migrarFormatoSeNecessario(dados) {
   const dataInicio = dados.dataInicio || obterProximaSegunda();
   const mesRef = dados.mesRef || dataInicio.slice(0, 7) || obterMesAtual();
@@ -146,10 +147,14 @@ function migrarFormatoSeNecessario(dados) {
     }
   });
 
+  const feriados = Array.isArray(dados.feriados)
+    ? [...new Set(dados.feriados.filter((x) => typeof x === "string" && x.includes("-")))].sort()
+    : [];
+
   return {
     dataInicio,
     mesRef,
-    diaFeriado: typeof dados.diaFeriado === "number" ? dados.diaFeriado : -1,
+    feriados,
     setores: Array.isArray(dados.setores) ? dados.setores : [],
     funcionarios: funcs,
     proximoId: typeof dados.proximoId === "number" ? dados.proximoId : 1,
@@ -157,7 +162,7 @@ function migrarFormatoSeNecessario(dados) {
 }
 
 function carregarEstadoLocal() {
-  const salvo = localStorage.getItem(STORAGE_KEY);
+  const salvo = localStorage.getItem(STORAGE_KEY) || localStorage.getItem("escala_5x2_clt_v4");
   if (salvo) {
     try {
       return migrarFormatoSeNecessario(JSON.parse(salvo));
@@ -167,7 +172,7 @@ function carregarEstadoLocal() {
   return migrarFormatoSeNecessario({
     dataInicio: inicio,
     mesRef: inicio.slice(0, 7),
-    diaFeriado: -1,
+    feriados: [],
     setores: ["Atendimento", "Técnico"],
     funcionarios: [
       {
@@ -175,28 +180,28 @@ function carregarEstadoLocal() {
         acordo42Confirmado: false,
         entrada: "09:00", intInicio: "12:30", intFim: "13:30", saida: "18:24",
         sabEntrada: "08:00", sabIntInicio: "12:30", sabIntFim: "13:30", sabSaida: "17:24",
-        agenda: {}, dias: ["F", "T", "T", "T", "T", "T", "F"]
+        agenda: {}
       },
       {
         id: 2, nome: "Atendimento 2", setor: "Atendimento", regime: 42,
         acordo42Confirmado: false,
         entrada: "08:00", intInicio: "13:30", intFim: "14:30", saida: "17:24",
         sabEntrada: "08:00", sabIntInicio: "13:30", sabIntFim: "14:30", sabSaida: "17:24",
-        agenda: {}, dias: ["T", "T", "T", "F", "T", "T", "F"]
+        agenda: {}
       },
       {
         id: 3, nome: "Técnico 1", setor: "Técnico", regime: 42,
         acordo42Confirmado: false,
         entrada: "08:00", intInicio: "12:00", intFim: "14:00", saida: "18:24",
         sabEntrada: "08:00", sabIntInicio: "12:00", sabIntFim: "13:00", sabSaida: "17:24",
-        agenda: {}, dias: ["T", "F", "T", "T", "T", "T", "F"]
+        agenda: {}
       },
       {
         id: 4, nome: "Técnico 2", setor: "Técnico", regime: 42,
         acordo42Confirmado: false,
         entrada: "08:00", intInicio: "12:00", intFim: "14:00", saida: "18:24",
         sabEntrada: "08:00", sabIntInicio: "12:00", sabIntFim: "13:00", sabSaida: "17:24",
-        agenda: {}, dias: ["T", "T", "T", "T", "T", "F", "F"]
+        agenda: {}
       },
     ],
     proximoId: 5,
@@ -227,16 +232,12 @@ function horaParaMin(hhmm) {
 function minParaTexto(min) {
   const sinal = min < 0 ? "-" : "";
   const abs = Math.abs(Math.round(min));
-  const h = Math.floor(abs / 60);
-  const m = abs % 60;
-  return `${sinal}${h}h${String(m).padStart(2, "0")}`;
+  return `${sinal}${Math.floor(abs / 60)}h${String(abs % 60).padStart(2, "0")}`;
 }
 
 function minParaHHMM(min) {
   const norm = ((min % 1440) + 1440) % 1440;
-  const h = Math.floor(norm / 60);
-  const m = norm % 60;
-  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+  return `${String(Math.floor(norm / 60)).padStart(2, "0")}:${String(norm % 60).padStart(2, "0")}`;
 }
 
 function calcularPeriodo(entrada, intInicio, intFim, saida) {
@@ -244,26 +245,19 @@ function calcularPeriodo(entrada, intInicio, intFim, saida) {
   let iniInt = horaParaMin(intInicio);
   let fimInt = horaParaMin(intFim);
   let sai = horaParaMin(saida);
-
   if (iniInt < ent) iniInt += 1440;
   if (fimInt < iniInt) fimInt += 1440;
   if (sai < fimInt) sai += 1440;
-
-  return {
-    intervaloMin: fimInt - iniInt,
-    trabalhadoMin: (iniInt - ent) + (sai - fimInt),
-  };
+  return { intervaloMin: fimInt - iniInt, trabalhadoMin: (iniInt - ent) + (sai - fimInt) };
 }
 
 function calcularHorasPeriodo(func, listaISO) {
   const sem = calcularPeriodo(func.entrada, func.intInicio, func.intFim, func.saida);
   const sab = calcularPeriodo(func.sabEntrada, func.sabIntInicio, func.sabIntFim, func.sabSaida);
-
   let totalMin = 0;
   listaISO.forEach((iso) => {
     const idx = diaSemanaIndex(iso);
-    const st = getStatusDia(func, iso);
-    if (st === "T") {
+    if (getStatusDia(func, iso) === "T") {
       if (idx === 5) totalMin += sab.trabalhadoMin;
       else if (idx <= 4) totalMin += sem.trabalhadoMin;
     }
@@ -278,15 +272,13 @@ function atualizarSaidaSugerida(prefixo, sufixo = "") {
   const fimInt = horaParaMin(document.getElementById(`${prefixo}${sufixo}IntFim`).value);
   let durInt = fimInt - iniInt;
   if (durInt < 0) durInt += 1440;
-
-  const saidaMin = ent + REGIME_MINUTOS_DIA[regime] + durInt;
-  document.getElementById(`${prefixo}${sufixo}Saida`).value = minParaHHMM(saidaMin);
+  document.getElementById(`${prefixo}${sufixo}Saida`).value = minParaHHMM(ent + REGIME_MINUTOS_DIA[regime] + durInt);
 }
 
-// Distribui folgas de Seg–Sáb equilibradas por setor para uma semana específica
-function distribuirSemana(segundaISO, deslocamento = 0, aplicarFeriado = true) {
-  const feriado = aplicarFeriado ? Number(estado.diaFeriado) : -1;
+// Distribui folgas de Seg–Sáb equilibradas por setor, respeitando feriados por data real
+function distribuirSemana(segundaISO, deslocamento = 0) {
   const diasSemana = obterDiasDaSemana(segundaISO);
+  const feriadosIdx = [0, 1, 2, 3, 4, 5].filter((i) => isFeriado(diasSemana[i]));
 
   estado.setores.forEach((setor) => {
     const equipe = estado.funcionarios.filter((f) => f.setor === setor);
@@ -294,14 +286,14 @@ function distribuirSemana(segundaISO, deslocamento = 0, aplicarFeriado = true) {
 
     equipe.forEach((func, pos) => {
       diasSemana.forEach((iso, idx) => {
-        setStatusDia(func, iso, idx === 6 ? "F" : "T");
+        if (idx === 6) setStatusDia(func, iso, "F");
+        else if (isFeriado(iso)) setStatusDia(func, iso, "FE");
+        else setStatusDia(func, iso, "T");
       });
 
-      if (feriado >= 0 && feriado <= 5) {
-        setStatusDia(func, diasSemana[feriado], "FE");
-      }
+      const candidatos = [0, 1, 2, 3, 4, 5].filter((d) => !feriadosIdx.includes(d));
+      if (candidatos.length === 0) return;
 
-      const candidatos = [0, 1, 2, 3, 4, 5].filter((d) => d !== feriado);
       const base = [5, 0, 4, 1, 3, 2];
       const pref = base.map((d) => (d + deslocamento + pos) % 6);
 
@@ -329,58 +321,42 @@ function acaoDistribuirFolgas() {
     let semanaIdx = 0;
 
     while (cursor <= ultimoISO) {
-      distribuirSemana(cursor, semanaIdx, false);
+      distribuirSemana(cursor, semanaIdx);
       cursor = somarDias(cursor, 7);
       semanaIdx++;
     }
   } else {
-    distribuirSemana(estado.dataInicio, 0, true);
+    distribuirSemana(estado.dataInicio, 0);
   }
-
   salvarEstado();
   renderizar();
 }
 
-// Auditor Legal (CLT / 5x2 com domingo fixo)
+// Auditor Legal (CLT / 5x2 com domingo fixo) — semanal e mensal
 function auditarEscala() {
   const alertas = [];
-  const feriado = modoVisao === "semanal" ? Number(estado.diaFeriado) : -1;
   const diasSemana = obterDiasDaSemana(estado.dataInicio);
+  const diasMes = obterDiasDoMes(estado.mesRef);
+  const listaPeriodo = modoVisao === "mensal" ? diasMes : diasSemana;
 
   estado.funcionarios.forEach((func) => {
     const { sem, sab, totalMin } = calcularHorasPeriodo(func, diasSemana);
     const esperadoDia = REGIME_MINUTOS_DIA[func.regime];
     const tetoSemana = func.regime * 60;
-    const folgasSem = diasSemana.filter((iso) => getStatusDia(func, iso) === "F").length;
 
     if (modoVisao === "semanal") {
+      const folgasSem = diasSemana.filter((iso) => getStatusDia(func, iso) === "F").length;
       if (folgasSem < 2) {
         alertas.push({
           tipo: "erro",
           titulo: `${func.nome} (${func.setor}): Apenas ${folgasSem} folga(s) na semana`,
-          texto: `Além do domingo fixo, o regime 5x2 exige mais 1 folga rotativa entre segunda e sábado.`,
+          texto: `Além do domingo fixo, o regime 5x2 costuma exigir mais 1 folga rotativa entre segunda e sábado.`,
         });
       } else if (folgasSem > 2) {
         alertas.push({
           tipo: "aviso",
           titulo: `${func.nome} (${func.setor}): ${folgasSem} folgas na semana`,
           texto: `Há mais de 2 folgas semanais marcadas (incluindo o domingo). Confirme se há compensação ou banco de horas.`,
-        });
-      }
-
-      if (feriado >= 0 && feriado <= 5 && getStatusDia(func, diasSemana[feriado]) === "F") {
-        alertas.push({
-          tipo: "erro",
-          titulo: `${func.nome} (${func.setor}): Folga rotativa no feriado (${DIAS[feriado]})`,
-          texto: `O feriado geralmente não substitui nem absorve a folga semanal (Lei 605/49). Marque ${DIAS[feriado]} como FE e mova a folga (F) para outro dia de Seg a Sáb.`,
-        });
-      }
-
-      if (feriado >= 0 && feriado <= 5 && getStatusDia(func, diasSemana[feriado]) === "T") {
-        alertas.push({
-          tipo: "aviso",
-          titulo: `${func.nome} (${func.setor}): Trabalhando no feriado (${DIAS[feriado]})`,
-          texto: `O trabalho em feriado geralmente exige pagamento em dobro, folga compensatória ou previsão em acordo/convenção coletiva.`,
         });
       }
 
@@ -405,8 +381,6 @@ function auditarEscala() {
         }
       });
 
-      // Crítica do total de folgas (F) no mês fechado (FE não entra na conta)
-      const diasMes = obterDiasDoMes(estado.mesRef);
       const folgasMes = diasMes.filter((iso) => getStatusDia(func, iso) === "F").length;
       const feriadosMes = diasMes.filter((iso) => getStatusDia(func, iso) === "FE").length;
       const domingosMes = diasMes.filter((iso) => diaSemanaIndex(iso) === 6).length;
@@ -416,22 +390,41 @@ function auditarEscala() {
         alertas.push({
           tipo: "erro",
           titulo: `${func.nome} (${func.setor}): Apenas ${folgasMes} folga(s) no mês (${estado.mesRef})`,
-          texto: `Na escala 5x2, um mês completo costuma exigir no mínimo 8 folgas (F), sem contar feriados (${feriadosMes} FE neste mês). Sugestão: clique em "Gerar Rodízio Mensal" ou adicione ${8 - folgasMes} folga(s) rotativa(s).`,
+          texto: `Na escala 5x2, um mês completo costuma exigir no mínimo 8 folgas (F), sem contar feriados (${feriadosMes} FE).`,
         });
       } else if (folgasMes < refMensal) {
         alertas.push({
           tipo: "aviso",
           titulo: `${func.nome} (${func.setor}): ${folgasMes} folgas no mês (${domingosMes} domingos em ${estado.mesRef})`,
-          texto: `Como este mês tem 5 domingos, o esperado na escala 5x2 costuma ser de 9 a 10 folgas (F). Confira se a última/primeira semana não ficou sem folga rotativa.`,
+          texto: `Com 5 domingos no mês, o esperado na escala 5x2 costuma ser de 9 a 10 folgas (F).`,
         });
       } else if (folgasMes > 10) {
         alertas.push({
           tipo: "aviso",
           titulo: `${func.nome} (${func.setor}): ${folgasMes} folgas no mês (${estado.mesRef})`,
-          texto: `O total está acima da faixa típica de 8 a 10 folgas da escala 5x2. Confirme se há compensação, férias ou banco de horas.`,
+          texto: `Acima da faixa típica de 8 a 10 folgas. Confirme se há compensação, férias ou banco de horas.`,
         });
       }
     }
+
+    // Feriados por data real no período ativo
+    listaPeriodo.forEach((iso) => {
+      if (diaSemanaIndex(iso) === 6 || !isFeriado(iso)) return;
+      const st = getStatusDia(func, iso);
+      if (st === "F") {
+        alertas.push({
+          tipo: "erro",
+          titulo: `${func.nome} (${func.setor}): Folga rotativa no feriado (${formatarDiaMes(iso)})`,
+          texto: `O feriado geralmente não substitui a folga semanal (Lei 605/49). Marque ${formatarDiaMes(iso)} como FE e mova a folga (F).`,
+        });
+      } else if (st === "T") {
+        alertas.push({
+          tipo: "aviso",
+          titulo: `${func.nome} (${func.setor}): Trabalhando no feriado (${formatarDiaMes(iso)})`,
+          texto: `Trabalho em feriado geralmente exige pagamento em dobro, folga compensatória ou previsão em acordo/convenção.`,
+        });
+      }
+    });
 
     [
       { label: "Seg–Sex", dados: sem },
@@ -442,13 +435,13 @@ function auditarEscala() {
           alertas.push({
             tipo: "erro",
             titulo: `${func.nome} (${func.setor}): Intervalo curto no ${label} (${minParaTexto(dados.intervaloMin)})`,
-            texto: `Para jornada acima de 6h/dia, o art. 71 da CLT exige no mínimo 1h00 de intervalo (redução só via acordo/convenção coletiva).`,
+            texto: `Acima de 6h/dia, o art. 71 da CLT exige no mínimo 1h00 de intervalo (redução só via acordo/CCT).`,
           });
         } else if (dados.intervaloMin > 120) {
           alertas.push({
             tipo: "aviso",
             titulo: `${func.nome} (${func.setor}): Intervalo acima de 2h no ${label} (${minParaTexto(dados.intervaloMin)})`,
-            texto: `Pelo art. 71 da CLT, intervalos superiores a 2h00 exigem previsão em acordo escrito ou convenção coletiva.`,
+            texto: `Pelo art. 71 da CLT, intervalos acima de 2h00 exigem previsão em acordo escrito ou CCT.`,
           });
         }
       }
@@ -476,7 +469,6 @@ function auditarEscala() {
       }
     }
 
-    // Aviso individual de Acordo/CCT para regime de 42h
     if (func.regime === 42 && !func.acordo42Confirmado) {
       alertas.push({
         tipo: "aviso",
@@ -487,42 +479,29 @@ function auditarEscala() {
     }
   });
 
-  if (modoVisao === "semanal") {
-    estado.setores.forEach((setor) => {
-      const equipe = estado.funcionarios.filter((f) => f.setor === setor);
-      if (equipe.length < 2) return;
+  // Cobertura por setor em dias úteis (Seg–Sáb) — agora tanto no Semanal quanto no Mensal
+  const diasUteis = listaPeriodo.filter((iso) => diaSemanaIndex(iso) !== 6 && !isFeriado(iso));
+  estado.setores.forEach((setor) => {
+    const equipe = estado.funcionarios.filter((f) => f.setor === setor);
+    if (equipe.length < 2) return;
 
-      const folgasSegSab = [0, 1, 2, 3, 4, 5].map((idx) =>
-        equipe.filter((f) => getStatusDia(f, diasSemana[idx]) === "F").length
-      );
-      const maxF = Math.max(...folgasSegSab);
-      const minF = Math.min(...folgasSegSab);
-
-      if (maxF >= equipe.length) {
-        const diasVazios = folgasSegSab
-          .map((q, i) => (q >= equipe.length ? DIAS[i] : null))
-          .filter(Boolean)
-          .join(", ");
-        alertas.push({
-          tipo: "erro",
-          titulo: `Setor "${setor}": Equipe inteira de folga em ${diasVazios}`,
-          texto: `O setor ficará descoberto neste dia útil. Clique em "Distribuir Folgas (Seg–Sáb)".`,
-        });
-      } else if (maxF - minF >= 2) {
-        alertas.push({
-          tipo: "aviso",
-          titulo: `Setor "${setor}": Folgas rotativas desiguais entre Seg e Sáb`,
-          texto: `Pico de ${maxF} folgas em um dia enquanto outro tem ${minF}. Sugestão: redistribua as folgas.`,
-        });
-      }
-    });
-  }
+    const diasDescobertos = diasUteis.filter((iso) =>
+      equipe.every((f) => getStatusDia(f, iso) === "F")
+    );
+    if (diasDescobertos.length > 0) {
+      alertas.push({
+        tipo: "erro",
+        titulo: `Setor "${setor}": Equipe inteira de folga em ${diasDescobertos.map(formatarDiaMes).join(", ")}`,
+        texto: `O setor ficará descoberto neste(s) dia(s) útil(is). Clique em "${modoVisao === "mensal" ? "Gerar Rodízio Mensal" : "Distribuir Folgas (Seg–Sáb)"}".`,
+      });
+    }
+  });
 
   if (alertas.length === 0) {
     alertas.push({
       tipo: "ok",
       titulo: "Escala e horários sem inconsistências!",
-      texto: "Domingo fixo mantido, folgas rotativas equilibradas e jornadas/intervalos dentro dos parâmetros validados.",
+      texto: "Domingo fixo mantido, cobertura por setor preservada e jornadas dentro dos parâmetros validados.",
     });
   }
 
@@ -535,7 +514,6 @@ function atualizarControlesVisao() {
   document.getElementById("btnViewMensal").classList.toggle("active", isMensal);
   document.getElementById("wrapDataInicio").hidden = isMensal;
   document.getElementById("wrapMesRef").hidden = !isMensal;
-  document.getElementById("diaFeriado").disabled = isMensal;
   document.getElementById("btnGerar").textContent = isMensal
     ? "Gerar Rodízio Mensal"
     : "Distribuir Folgas (Seg–Sáb)";
@@ -547,23 +525,26 @@ function atualizarControlesVisao() {
 function renderizar() {
   document.getElementById("dataInicio").value = estado.dataInicio || "";
   document.getElementById("mesRef").value = estado.mesRef || obterMesAtual();
-  document.getElementById("diaFeriado").value = String(estado.diaFeriado);
   atualizarControlesVisao();
 
-  // Tags de setores e select em ordem alfabética (pt-BR)
+  const setoresOrdenados = ordenarSetores(estado.setores);
+  if (filtroSetor !== "TODOS" && !setoresOrdenados.includes(filtroSetor)) {
+    filtroSetor = "TODOS";
+  }
+
+  // Tags de setores, select de cadastro e filtro
   const listaSetores = document.getElementById("listaSetores");
   listaSetores.innerHTML = "";
   const selectSetor = document.getElementById("funcSetor");
   selectSetor.innerHTML = "";
-
-  const setoresOrdenados = ordenarSetores(estado.setores);
+  const selectFiltro = document.getElementById("filtroSetor");
+  selectFiltro.innerHTML = `<option value="TODOS">Todos os setores</option>`;
 
   setoresOrdenados.forEach((setor) => {
     const qtd = estado.funcionarios.filter((f) => f.setor === setor).length;
 
     const tag = document.createElement("span");
     tag.className = "tag";
-
     const label = document.createElement("span");
     label.textContent = `${setor} (${qtd})`;
 
@@ -584,12 +565,30 @@ function renderizar() {
     tag.append(label, btnEdit, btnDel);
     listaSetores.appendChild(tag);
 
-    const opt = document.createElement("option");
-    opt.value = setor;
-    opt.textContent = setor;
-    selectSetor.appendChild(opt);
+    selectSetor.add(new Option(setor, setor));
+    selectFiltro.add(new Option(setor, setor));
+  });
+  selectFiltro.value = filtroSetor;
+
+  // Tags de feriados cadastrados
+  const listaFeriados = document.getElementById("listaFeriados");
+  listaFeriados.innerHTML = "";
+  estado.feriados.forEach((iso) => {
+    const tag = document.createElement("span");
+    tag.className = "tag tag-feriado";
+    const lbl = document.createElement("span");
+    lbl.textContent = `FE ${formatarDataBR(iso)}`;
+    const btnDel = document.createElement("button");
+    btnDel.type = "button";
+    btnDel.className = "tag-btn tag-btn-del";
+    btnDel.textContent = "×";
+    btnDel.title = "Remover feriado";
+    btnDel.dataset.delFeriado = iso;
+    tag.append(lbl, btnDel);
+    listaFeriados.appendChild(tag);
   });
 
+  const visiveis = funcionariosVisiveis();
   const thead = document.getElementById("theadEscala");
   const tbody = document.getElementById("tbodyEscala");
   thead.innerHTML = "";
@@ -605,18 +604,19 @@ function renderizar() {
         <th>Seg–Sex (Ent • Int • Saída)</th>
         <th>Sábado (Ent • Int • Saída)</th>
         <th>Jornada</th>
-        ${DIAS.map((d, i) =>
-          `<th class="${i === 6 ? "col-dom" : ""}">${d}${i === 6 ? " (Fixo)" : ""}<br><small>${formatarDiaMes(diasSemana[i])}</small></th>`
-        ).join("")}
+        ${DIAS.map((d, i) => {
+          const iso = diasSemana[i];
+          const cls = i === 6 ? "col-dom" : (isFeriado(iso) ? "col-feriado" : "");
+          return `<th class="${cls}">${d}${i === 6 ? " (Fixo)" : ""}<br><small>${formatarDiaMes(iso)}</small></th>`;
+        }).join("")}
         <th>Horas Sem.</th>
         <th>Ações</th>
       </tr>
     `;
 
-    ordenarFuncionarios(estado.funcionarios).forEach((func) => {
+    visiveis.forEach((func) => {
       const { sem, sab, totalMin } = calcularHorasPeriodo(func, diasSemana);
       const emEdicao = editandoId === func.id;
-
       const setorOptions = setoresOrdenados
         .map((s) => `<option value="${s}" ${s === func.setor ? "selected" : ""}>${s}</option>`)
         .join("");
@@ -624,7 +624,7 @@ function renderizar() {
       const tr = document.createElement("tr");
       tr.innerHTML = `
         <td class="left">${emEdicao ? `<select class="select-inline" data-edit="setor">${setorOptions}</select>` : func.setor}</td>
-        <td class="left">${emEdicao ? `<input type="text" class="input-inline" data-edit="nome" value="${func.nome.replace(/"/g, "&quot;")}" />` : func.nome}</td>
+        <td class="left">${emEdicao ? `<input type="text" class="input-inline" data-edit="nome" value="${func.nome.replace(/"/g, "&quot;")}" />` : `<strong>${func.nome}</strong>`}</td>
         <td>${emEdicao ? `<select class="select-inline" data-edit="regime"><option value="42" ${func.regime === 42 ? "selected" : ""}>42h</option><option value="40" ${func.regime === 40 ? "selected" : ""}>40h</option></select>` : `${func.regime}h`}</td>
         <td class="horario-cell">${
           emEdicao
@@ -663,42 +663,40 @@ function renderizar() {
       tbody.appendChild(tr);
     });
   } else {
-    // Visão Mensal com coluna de Horários
     const diasMes = obterDiasDoMes(estado.mesRef);
     thead.innerHTML = `
       <tr>
+        <th class="col-sticky">Funcionário</th>
         <th>Setor</th>
-        <th>Funcionário</th>
         <th>Horário (Seg–Sex / Sáb)</th>
         ${diasMes.map((iso) => {
           const dt = parseISO(iso);
           const isDom = dt.getDay() === 0;
-          const dNum = String(dt.getDate()).padStart(2, "0");
-          return `<th class="col-dia-mes ${isDom ? "col-dom" : ""}">${dNum}<br>${DIAS_CURTOS[dt.getDay()]}</th>`;
+          const cls = isDom ? "col-dom" : (isFeriado(iso) ? "col-feriado" : "");
+          return `<th class="col-dia-mes ${cls}">${String(dt.getDate()).padStart(2, "0")}<br>${DIAS_CURTOS[dt.getDay()]}</th>`;
         }).join("")}
         <th>Folgas</th>
         <th>Horas Mês</th>
       </tr>
     `;
 
-    const ordenados = ordenarFuncionarios(estado.funcionarios);
-
-    ordenados.forEach((func) => {
+    visiveis.forEach((func) => {
       const { totalMin } = calcularHorasPeriodo(func, diasMes);
       const totalFolgas = diasMes.filter((iso) => getStatusDia(func, iso) === "F").length;
 
       const tr = document.createElement("tr");
       tr.innerHTML = `
+        <td class="left col-sticky">
+          <button type="button" class="nome-link" data-modal-edit="${func.id}" title="Clique para editar funcionário e Acordo/CCT">${func.nome}</button>
+        </td>
         <td class="left">${func.setor}</td>
-        <td class="left"><strong>${func.nome}</strong></td>
         <td class="horario-compacto">
           Seg–Sex: ${func.entrada}–${func.saida} (${func.intInicio}–${func.intFim})<br>
           <small>Sáb: ${func.sabEntrada}–${func.sabSaida} (${func.sabIntInicio}–${func.sabIntFim})</small>
         </td>
         ${diasMes.map((iso) => {
-          const isDom = diaSemanaIndex(iso) === 6;
           const val = getStatusDia(func, iso);
-          if (isDom) return `<td class="cell-locked" title="${formatarDataBR(iso)} — Domingo fixo">F</td>`;
+          if (diaSemanaIndex(iso) === 6) return `<td class="cell-locked" title="${formatarDataBR(iso)} — Domingo fixo">F</td>`;
           return `<td class="cell-status status-${val}" data-id="${func.id}" data-iso="${iso}" title="${formatarDataBR(iso)} — Clique para alternar T / F / FE">${val}</td>`;
         }).join("")}
         <td><strong>${totalFolgas}</strong></td>
@@ -709,7 +707,7 @@ function renderizar() {
   }
 
   document.getElementById("resumoGeral").textContent =
-    `${estado.setores.length} setor(es) • ${estado.funcionarios.length} funcionário(s)`;
+    `${visiveis.length} exibido(s) de ${estado.funcionarios.length} funcionário(s) • ${estado.setores.length} setor(es)`;
 
   const painelAlertas = document.getElementById("painelAlertas");
   painelAlertas.innerHTML = "";
@@ -717,7 +715,6 @@ function renderizar() {
     const div = document.createElement("div");
     div.className = `alerta alerta-${a.tipo}`;
     div.innerHTML = `<strong>${a.titulo}</strong>${a.texto}`;
-
     if (a.confirmar42Id) {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -727,16 +724,16 @@ function renderizar() {
       btn.textContent = "Confirmar Acordo/CCT deste funcionário";
       div.appendChild(btn);
     }
-
     painelAlertas.appendChild(div);
   });
 }
 
-// Folha A4 (Paisagem) — sem Setor, Folgas e Horas para ganhar espaço
+// Folha A4 (Paisagem) com separador discreto por setor (sem coluna Setor, Folgas ou Horas)
 function gerarFolhaA4() {
   const folha = document.getElementById("folhaA4");
   const hojeBR = new Date().toLocaleDateString("pt-BR");
-  const ordenados = ordenarFuncionarios(estado.funcionarios);
+  const visiveis = funcionariosVisiveis();
+  const setoresNoPrint = ordenarSetores([...new Set(visiveis.map((f) => f.setor))]);
 
   let tabelaHtml = "";
   let periodoTxt = "";
@@ -744,26 +741,31 @@ function gerarFolhaA4() {
   if (modoVisao === "semanal") {
     const diasSemana = obterDiasDaSemana(estado.dataInicio);
     periodoTxt = `${formatarDataBR(diasSemana[0])} a ${formatarDataBR(diasSemana[6])}`;
-    const cabDias = DIAS.map((d, i) =>
-      `<th class="${i === 6 ? "col-dom" : ""}">${d}<br><small>${formatarDiaMes(diasSemana[i])}</small></th>`
-    ).join("");
-
-    const linhas = ordenados.map((f) => {
-      return `
-        <tr>
-          <td class="left"><strong>${f.nome}</strong></td>
-          <td>${f.regime}h</td>
-          <td>${f.entrada}–${f.saida} (Int: ${f.intInicio}–${f.intFim})</td>
-          <td>${f.sabEntrada}–${f.sabSaida} (Int: ${f.sabIntInicio}–${f.sabIntFim})</td>
-          ${diasSemana.map((iso, i) => {
-            const val = getStatusDia(f, iso);
-            return i === 6
-              ? `<td class="col-dom">F</td>`
-              : `<td class="status-${val}"><strong>${val}</strong></td>`;
-          }).join("")}
-        </tr>
-      `;
+    const cabDias = DIAS.map((d, i) => {
+      const iso = diasSemana[i];
+      const cls = i === 6 ? "col-dom" : (isFeriado(iso) ? "col-feriado" : "");
+      return `<th class="${cls}">${d}<br><small>${formatarDiaMes(iso)}</small></th>`;
     }).join("");
+
+    const bodyRows = setoresNoPrint.length === 0
+      ? `<tr><td colspan="11">Nenhum funcionário cadastrado.</td></tr>`
+      : setoresNoPrint.map((setor) => {
+          const grupo = visiveis.filter((f) => f.setor === setor);
+          const headerSetor = `<tr class="a4-setor-row"><td colspan="11">— ${setor} —</td></tr>`;
+          const rows = grupo.map((f) => `
+            <tr>
+              <td class="left"><strong>${f.nome}</strong></td>
+              <td>${f.regime}h</td>
+              <td>${f.entrada}–${f.saida} (Int: ${f.intInicio}–${f.intFim})</td>
+              <td>${f.sabEntrada}–${f.sabSaida} (Int: ${f.sabIntInicio}–${f.sabIntFim})</td>
+              ${diasSemana.map((iso, i) => {
+                const val = getStatusDia(f, iso);
+                return i === 6 ? `<td class="col-dom">F</td>` : `<td class="status-${val}"><strong>${val}</strong></td>`;
+              }).join("")}
+            </tr>
+          `).join("");
+          return headerSetor + rows;
+        }).join("");
 
     tabelaHtml = `
       <table class="a4-table">
@@ -776,39 +778,44 @@ function gerarFolhaA4() {
             ${cabDias}
           </tr>
         </thead>
-        <tbody>${linhas || `<tr><td colspan="11">Nenhum funcionário cadastrado.</td></tr>`}</tbody>
+        <tbody>${bodyRows}</tbody>
       </table>
     `;
   } else {
     const diasMes = obterDiasDoMes(estado.mesRef);
     const [ano, mes] = estado.mesRef.split("-");
     periodoTxt = `Mês ${mes}/${ano}`;
+    const totalCols = diasMes.length + 2;
 
     const cabDias = diasMes.map((iso) => {
       const dt = parseISO(iso);
       const isDom = dt.getDay() === 0;
-      const dNum = String(dt.getDate()).padStart(2, "0");
-      return `<th class="${isDom ? "col-dom" : ""}">${dNum}<br>${DIAS_CURTOS[dt.getDay()]}</th>`;
+      const cls = isDom ? "col-dom" : (isFeriado(iso) ? "col-feriado" : "");
+      return `<th class="${cls}">${String(dt.getDate()).padStart(2, "0")}<br>${DIAS_CURTOS[dt.getDay()]}</th>`;
     }).join("");
 
-    const linhas = ordenados.map((f) => {
-      return `
-        <tr>
-          <td class="left"><strong>${f.nome}</strong></td>
-          <td class="horario-compacto-a4">
-            ${f.entrada}–${f.saida} (${f.intInicio}–${f.intFim})<br>
-            Sáb: ${f.sabEntrada}–${f.sabSaida} (${f.sabIntInicio}–${f.sabIntFim})
-          </td>
-          ${diasMes.map((iso) => {
-            const isDom = diaSemanaIndex(iso) === 6;
-            const val = getStatusDia(f, iso);
-            return isDom
-              ? `<td class="col-dom">F</td>`
-              : `<td class="status-${val}"><strong>${val}</strong></td>`;
-          }).join("")}
-        </tr>
-      `;
-    }).join("");
+    const bodyRows = setoresNoPrint.length === 0
+      ? `<tr><td colspan="${totalCols}">Nenhum funcionário cadastrado.</td></tr>`
+      : setoresNoPrint.map((setor) => {
+          const grupo = visiveis.filter((f) => f.setor === setor);
+          const headerSetor = `<tr class="a4-setor-row"><td colspan="${totalCols}">— ${setor} —</td></tr>`;
+          const rows = grupo.map((f) => `
+            <tr>
+              <td class="left"><strong>${f.nome}</strong></td>
+              <td class="horario-compacto-a4">
+                ${f.entrada}–${f.saida} (${f.intInicio}–${f.intFim})<br>
+                Sáb: ${f.sabEntrada}–${f.sabSaida} (${f.sabIntInicio}–${f.sabIntFim})
+              </td>
+              ${diasMes.map((iso) => {
+                const val = getStatusDia(f, iso);
+                return diaSemanaIndex(iso) === 6
+                  ? `<td class="col-dom">F</td>`
+                  : `<td class="status-${val}"><strong>${val}</strong></td>`;
+              }).join("")}
+            </tr>
+          `).join("");
+          return headerSetor + rows;
+        }).join("");
 
     tabelaHtml = `
       <table class="a4-table a4-mensal">
@@ -819,16 +826,17 @@ function gerarFolhaA4() {
             ${cabDias}
           </tr>
         </thead>
-        <tbody>${linhas || `<tr><td colspan="${diasMes.length + 2}">Nenhum funcionário cadastrado.</td></tr>`}</tbody>
+        <tbody>${bodyRows}</tbody>
       </table>
     `;
   }
 
+  const subFiltro = filtroSetor === "TODOS" ? `${setoresNoPrint.length} setor(es)` : `Setor: ${filtroSetor}`;
   folha.innerHTML = `
     <div class="a4-header">
       <div>
         <h2>Escala de Trabalho 5x2 — ${modoVisao === "mensal" ? "Mensal" : "Semanal"} (Domingo Fixo)</h2>
-        <p>${estado.setores.length} setor(es) • ${estado.funcionarios.length} funcionário(s)</p>
+        <p>${subFiltro} • ${visiveis.length} funcionário(s)</p>
       </div>
       <div class="a4-meta">
         <div><strong>Período:</strong> ${periodoTxt}</div>
@@ -852,14 +860,111 @@ function gerarFolhaA4() {
   `;
 }
 
+// Modal de edição rápida (visão mensal)
+function abrirModalEditar(id) {
+  const func = estado.funcionarios.find((f) => f.id === id);
+  if (!func) return;
+
+  const sel = document.getElementById("editFuncSetor");
+  sel.innerHTML = "";
+  ordenarSetores(estado.setores).forEach((s) => sel.add(new Option(s, s)));
+
+  document.getElementById("editFuncId").value = func.id;
+  document.getElementById("editFuncNome").value = func.nome;
+  sel.value = func.setor;
+  document.getElementById("editFuncRegime").value = String(func.regime);
+  document.getElementById("editFuncEntrada").value = func.entrada;
+  document.getElementById("editFuncIntInicio").value = func.intInicio;
+  document.getElementById("editFuncIntFim").value = func.intFim;
+  document.getElementById("editFuncSaida").value = func.saida;
+  document.getElementById("editFuncSabEntrada").value = func.sabEntrada;
+  document.getElementById("editFuncSabIntInicio").value = func.sabIntInicio;
+  document.getElementById("editFuncSabIntFim").value = func.sabIntFim;
+  document.getElementById("editFuncSabSaida").value = func.sabSaida;
+  document.getElementById("editFuncAcordo42").checked = Boolean(func.acordo42Confirmado);
+  document.getElementById("modalEditarFunc").hidden = false;
+}
+
+document.getElementById("formModalEditar").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const id = Number(document.getElementById("editFuncId").value);
+  const func = estado.funcionarios.find((f) => f.id === id);
+  if (!func) return;
+
+  const nome = document.getElementById("editFuncNome").value.trim();
+  if (nome) func.nome = nome;
+  func.setor = document.getElementById("editFuncSetor").value;
+  func.regime = Number(document.getElementById("editFuncRegime").value);
+  func.entrada = document.getElementById("editFuncEntrada").value;
+  func.intInicio = document.getElementById("editFuncIntInicio").value;
+  func.intFim = document.getElementById("editFuncIntFim").value;
+  func.saida = document.getElementById("editFuncSaida").value;
+  func.sabEntrada = document.getElementById("editFuncSabEntrada").value;
+  func.sabIntInicio = document.getElementById("editFuncSabIntInicio").value;
+  func.sabIntFim = document.getElementById("editFuncSabIntFim").value;
+  func.sabSaida = document.getElementById("editFuncSabSaida").value;
+  func.acordo42Confirmado = document.getElementById("editFuncAcordo42").checked;
+
+  document.getElementById("modalEditarFunc").hidden = true;
+  salvarEstado();
+  renderizar();
+});
+
+document.getElementById("btnExcluirModal").addEventListener("click", () => {
+  const id = Number(document.getElementById("editFuncId").value);
+  const func = estado.funcionarios.find((f) => f.id === id);
+  if (!func || !confirm(`Remover "${func.nome}" da escala?`)) return;
+  estado.funcionarios = estado.funcionarios.filter((f) => f.id !== id);
+  document.getElementById("modalEditarFunc").hidden = true;
+  salvarEstado();
+  renderizar();
+});
+
+document.getElementById("btnFecharModalEdit").addEventListener("click", () => {
+  document.getElementById("modalEditarFunc").hidden = true;
+});
+
 // Alternar Semanal / Mensal
 document.getElementById("btnViewSemanal").addEventListener("click", () => {
   modoVisao = "semanal";
   renderizar();
 });
-
 document.getElementById("btnViewMensal").addEventListener("click", () => {
   modoVisao = "mensal";
+  renderizar();
+});
+
+// Filtro por setor
+document.getElementById("filtroSetor").addEventListener("change", (e) => {
+  filtroSetor = e.target.value;
+  renderizar();
+});
+
+// Feriados por data real
+document.getElementById("btnAddFeriado").addEventListener("click", () => {
+  const iso = document.getElementById("inputFeriadoData").value;
+  if (!iso) return;
+  if (!estado.feriados.includes(iso)) {
+    estado.feriados.push(iso);
+    estado.feriados.sort();
+    estado.funcionarios.forEach((f) => {
+      if (diaSemanaIndex(iso) !== 6) setStatusDia(f, iso, "FE");
+    });
+    salvarEstado();
+    renderizar();
+  }
+  document.getElementById("inputFeriadoData").value = "";
+});
+
+document.getElementById("listaFeriados").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-del-feriado]");
+  if (!btn) return;
+  const iso = btn.dataset.delFeriado;
+  estado.feriados = estado.feriados.filter((d) => d !== iso);
+  estado.funcionarios.forEach((f) => {
+    if (getStatusDia(f, iso) === "FE") setStatusDia(f, iso, "T");
+  });
+  salvarEstado();
   renderizar();
 });
 
@@ -876,11 +981,11 @@ document.getElementById("listaSetores").addEventListener("click", (e) => {
       alert(`Já existe um setor chamado "${nomeLimpo}".`);
       return;
     }
-
     estado.setores = estado.setores.map((s) => (s === antigo ? nomeLimpo : s));
     estado.funcionarios.forEach((f) => {
       if (f.setor === antigo) f.setor = nomeLimpo;
     });
+    if (filtroSetor === antigo) filtroSetor = nomeLimpo;
     salvarEstado();
     renderizar();
     return;
@@ -890,15 +995,14 @@ document.getElementById("listaSetores").addEventListener("click", (e) => {
   if (delBtn) {
     const alvo = delBtn.dataset.delSetor;
     const vinculados = estado.funcionarios.filter((f) => f.setor === alvo);
-
     if (vinculados.length > 0) {
       if (!confirm(`O setor "${alvo}" possui ${vinculados.length} funcionário(s).\nExcluir o setor E todos os funcionários dele?`)) return;
       estado.funcionarios = estado.funcionarios.filter((f) => f.setor !== alvo);
     } else if (!confirm(`Excluir o setor "${alvo}"?`)) {
       return;
     }
-
     estado.setores = estado.setores.filter((s) => s !== alvo);
+    if (filtroSetor === alvo) filtroSetor = "TODOS";
     salvarEstado();
     renderizar();
   }
@@ -981,13 +1085,18 @@ document.getElementById("formFunc").addEventListener("submit", (e) => {
 
 // Cliques na tabela
 document.getElementById("tbodyEscala").addEventListener("click", (e) => {
+  const modalBtn = e.target.closest("button[data-modal-edit]");
+  if (modalBtn) {
+    abrirModalEditar(Number(modalBtn.dataset.modalEdit));
+    return;
+  }
+
   const cell = e.target.closest("td.cell-status");
   if (cell) {
     const id = Number(cell.dataset.id);
     const iso = cell.dataset.iso;
     const func = estado.funcionarios.find((f) => f.id === id);
     if (!func || !iso || diaSemanaIndex(iso) === 6) return;
-
     const atual = getStatusDia(func, iso);
     const ordem = ["T", "F", "FE"];
     setStatusDia(func, iso, ordem[(ordem.indexOf(atual) + 1) % ordem.length]);
@@ -1008,9 +1117,7 @@ document.getElementById("tbodyEscala").addEventListener("click", (e) => {
         const regimeAntigo = func.regime;
         func.setor = tr.querySelector('select[data-edit="setor"]').value;
         func.regime = Number(tr.querySelector('select[data-edit="regime"]').value);
-        if (regimeAntigo !== 42 && func.regime === 42) {
-          func.acordo42Confirmado = false;
-        }
+        if (regimeAntigo !== 42 && func.regime === 42) func.acordo42Confirmado = false;
         func.entrada = tr.querySelector('input[data-edit="entrada"]').value;
         func.intInicio = tr.querySelector('input[data-edit="intInicio"]').value;
         func.intFim = tr.querySelector('input[data-edit="intFim"]').value;
@@ -1043,16 +1150,14 @@ document.getElementById("tbodyEscala").addEventListener("click", (e) => {
 document.getElementById("painelAlertas").addEventListener("click", (e) => {
   const btn = e.target.closest("button[data-confirmar42]");
   if (!btn) return;
-  const id = Number(btn.dataset.confirmar42);
-  const func = estado.funcionarios.find((f) => f.id === id);
+  const func = estado.funcionarios.find((f) => f.id === Number(btn.dataset.confirmar42));
   if (!func) return;
-
   func.acordo42Confirmado = true;
   salvarEstado();
   renderizar();
 });
 
-// Controles de período
+// Período
 document.getElementById("dataInicio").addEventListener("change", (e) => {
   if (!e.target.value) return;
   estado.dataInicio = e.target.value;
@@ -1068,12 +1173,6 @@ document.getElementById("mesRef").addEventListener("change", (e) => {
   renderizar();
 });
 
-document.getElementById("diaFeriado").addEventListener("change", (e) => {
-  estado.diaFeriado = Number(e.target.value);
-  salvarEstado();
-  renderizar();
-});
-
 // Ações do topo
 document.getElementById("btnGerar").addEventListener("click", acaoDistribuirFolgas);
 
@@ -1081,33 +1180,30 @@ document.getElementById("btnVisualizarA4").addEventListener("click", () => {
   gerarFolhaA4();
   document.getElementById("modalA4").hidden = false;
 });
-
 document.getElementById("btnFecharModalA4").addEventListener("click", () => {
   document.getElementById("modalA4").hidden = true;
 });
-
-document.getElementById("btnImprimirAgora").addEventListener("click", () => {
-  window.print();
-});
+document.getElementById("btnImprimirAgora").addEventListener("click", () => window.print());
 
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") document.getElementById("modalA4").hidden = true;
+  if (e.key === "Escape") {
+    document.getElementById("modalA4").hidden = true;
+    document.getElementById("modalEditarFunc").hidden = true;
+  }
 });
 
+// Exportar CSV
 document.getElementById("btnExportar").addEventListener("click", () => {
-  const listaISO = modoVisao === "mensal"
-    ? obterDiasDoMes(estado.mesRef)
-    : obterDiasDaSemana(estado.dataInicio);
-
+  const listaISO = modoVisao === "mensal" ? obterDiasDoMes(estado.mesRef) : obterDiasDaSemana(estado.dataInicio);
   const header = [
     "Setor", "Funcionario", "Regime",
     "SegSex_Entrada", "SegSex_IntInicio", "SegSex_IntFim", "SegSex_Saida",
     "Sab_Entrada", "Sab_IntInicio", "Sab_IntFim", "Sab_Saida",
-    ...listaISO.map((iso) => formatarDiaMes(iso)),
+    ...listaISO.map(formatarDiaMes),
     "Horas"
   ].join(";");
 
-  const linhas = ordenarFuncionarios(estado.funcionarios).map((f) => {
+  const linhas = funcionariosVisiveis().map((f) => {
     const { totalMin } = calcularHorasPeriodo(f, listaISO);
     return [
       f.setor, f.nome, `${f.regime}h`,
@@ -1128,15 +1224,54 @@ document.getElementById("btnExportar").addEventListener("click", () => {
   URL.revokeObjectURL(url);
 });
 
+// Backup JSON
+document.getElementById("btnBackupJson").addEventListener("click", () => {
+  const blob = new Blob([JSON.stringify(estado, null, 2)], { type: "application/json;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `backup-escala-5x2-${toISO(new Date())}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+// Restaurar JSON
+document.getElementById("btnImportarJson").addEventListener("click", () => {
+  document.getElementById("inputImportarJson").click();
+});
+
+document.getElementById("inputImportarJson").addEventListener("change", (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const json = JSON.parse(String(reader.result));
+      if (!confirm("Substituir os dados atuais pelos do arquivo de backup?")) return;
+      estado = migrarFormatoSeNecessario(json);
+      filtroSetor = "TODOS";
+      salvarEstado();
+      renderizar();
+    } catch (_) {
+      alert("Arquivo JSON inválido.");
+    } finally {
+      e.target.value = "";
+    }
+  };
+  reader.readAsText(file);
+});
+
+// Limpar Tudo
 document.getElementById("btnLimpar").addEventListener("click", () => {
-  if (!confirm("Apagar todos os setores e funcionários cadastrados?")) return;
+  if (!confirm("Apagar todos os setores, feriados e funcionários cadastrados?")) return;
   localStorage.removeItem(STORAGE_KEY);
   editandoId = null;
+  filtroSetor = "TODOS";
   const inicio = obterProximaSegunda();
   estado = {
     dataInicio: inicio,
     mesRef: inicio.slice(0, 7),
-    diaFeriado: -1,
+    feriados: [],
     setores: [],
     funcionarios: [],
     proximoId: 1,
@@ -1145,7 +1280,7 @@ document.getElementById("btnLimpar").addEventListener("click", () => {
   renderizar();
 });
 
-// Sincronização em tempo real com Firestore (somente após login)
+// Sincronização em tempo real com Firestore (após login)
 function iniciarSincronizacao() {
   if (unsubscribeFirestore) return;
   renderizar();
@@ -1170,15 +1305,21 @@ function iniciarSincronizacao() {
   );
 }
 
-// Login
+// Login e Esqueci minha senha
+const loginMsgEl = document.getElementById("loginMsg");
+function mostrarMsgLogin(texto, tipo) {
+  loginMsgEl.textContent = texto;
+  loginMsgEl.className = `login-msg ${tipo}`;
+  loginMsgEl.hidden = false;
+}
+
 document.getElementById("formLogin").addEventListener("submit", async (e) => {
   e.preventDefault();
   const email = document.getElementById("loginEmail").value.trim();
   const senha = document.getElementById("loginSenha").value;
-  const erroEl = document.getElementById("loginErro");
   const btn = document.getElementById("btnEntrar");
 
-  erroEl.hidden = true;
+  loginMsgEl.hidden = true;
   btn.disabled = true;
   btn.textContent = "Entrando...";
 
@@ -1186,11 +1327,25 @@ document.getElementById("formLogin").addEventListener("submit", async (e) => {
     await signInWithEmailAndPassword(auth, email, senha);
   } catch (err) {
     console.error(err);
-    erroEl.textContent = "E-mail ou senha inválidos.";
-    erroEl.hidden = false;
+    mostrarMsgLogin("E-mail ou senha inválidos.", "erro");
   } finally {
     btn.disabled = false;
     btn.textContent = "Entrar";
+  }
+});
+
+document.getElementById("btnEsqueciSenha").addEventListener("click", async () => {
+  const email = document.getElementById("loginEmail").value.trim();
+  if (!email) {
+    mostrarMsgLogin("Digite seu e-mail acima para receber o link.", "erro");
+    return;
+  }
+  try {
+    await sendPasswordResetEmail(auth, email);
+    mostrarMsgLogin("Link de redefinição enviado para seu e-mail.", "ok");
+  } catch (err) {
+    console.error(err);
+    mostrarMsgLogin("Não foi possível enviar o e-mail de recuperação.", "erro");
   }
 });
 
@@ -1203,18 +1358,22 @@ document.getElementById("btnSair").addEventListener("click", async () => {
   await signOut(auth);
 });
 
-// Observa se há usuário logado
+// Sessão do usuário
 onAuthStateChanged(auth, (user) => {
   const telaLogin = document.getElementById("telaLogin");
   const btnSair = document.getElementById("btnSair");
+  const userBadge = document.getElementById("usuarioLogado");
 
   if (user) {
     telaLogin.hidden = true;
     btnSair.hidden = false;
+    userBadge.textContent = user.email || "";
+    userBadge.hidden = !user.email;
     iniciarSincronizacao();
   } else {
     telaLogin.hidden = false;
     btnSair.hidden = true;
+    userBadge.hidden = true;
     atualizarStatusNuvem("Aguardando login...");
   }
 });

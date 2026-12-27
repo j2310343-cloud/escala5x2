@@ -16,7 +16,8 @@
         <input type="email" id="loginEmail" placeholder="E-mail" required autocomplete="username" />
         <input type="password" id="loginSenha" placeholder="Senha" required autocomplete="current-password" />
         <button type="submit" class="btn btn-primary" id="btnEntrar">Entrar</button>
-        <p id="loginErro" class="login-erro" hidden></p>
+        <button type="button" class="btn-link" id="btnEsqueciSenha">Esqueci minha senha</button>
+        <p id="loginMsg" class="login-msg" hidden></p>
       </form>
     </div>
   </div>
@@ -25,7 +26,10 @@
     <div>
       <h1>Gestor de Escala 5x2</h1>
       <p>Domingo fixo • 42h (8h24/dia) e 40h (8h00/dia) • Visão Semanal e Mensal</p>
-      <span id="statusNuvem" class="cloud-badge">Aguardando login...</span>
+      <div class="status-row">
+        <span id="statusNuvem" class="cloud-badge">Aguardando login...</span>
+        <span id="usuarioLogado" class="user-badge" hidden></span>
+      </div>
     </div>
     <div class="topbar-actions">
       <div class="view-toggle" role="group" aria-label="Alternar visão">
@@ -34,8 +38,11 @@
       </div>
       <button id="btnGerar" class="btn btn-primary" type="button">Distribuir Folgas (Seg–Sáb)</button>
       <button id="btnVisualizarA4" class="btn btn-success" type="button">Visualizar / Imprimir A4</button>
-      <button id="btnExportar" class="btn btn-secondary" type="button">Exportar CSV</button>
-      <button id="btnLimpar" class="btn btn-danger" type="button">Limpar Tudo</button>
+      <button id="btnExportar" class="btn btn-secondary" type="button">CSV</button>
+      <button id="btnBackupJson" class="btn btn-secondary" type="button" title="Baixar backup JSON">Backup</button>
+      <button id="btnImportarJson" class="btn btn-secondary" type="button" title="Restaurar backup JSON">Restaurar</button>
+      <input type="file" id="inputImportarJson" accept=".json,application/json" hidden />
+      <button id="btnLimpar" class="btn btn-danger" type="button">Limpar</button>
       <button id="btnSair" class="btn btn-secondary" type="button" hidden>Sair</button>
     </div>
   </header>
@@ -96,7 +103,7 @@
       </div>
 
       <div class="card">
-        <h2>2. Período e Feriado</h2>
+        <h2>2. Período, Filtro e Feriados (Datas Reais)</h2>
         <div class="form-row">
           <label class="field" id="wrapDataInicio">
             <span>Início da Semana (Segunda)</span>
@@ -107,26 +114,30 @@
             <input type="month" id="mesRef" />
           </label>
           <label class="field">
-            <span>Feriado (opcional)</span>
-            <select id="diaFeriado">
-              <option value="-1">Sem feriado na semana</option>
-              <option value="0">Segunda-feira</option>
-              <option value="1">Terça-feira</option>
-              <option value="2">Quarta-feira</option>
-              <option value="3">Quinta-feira</option>
-              <option value="4">Sexta-feira</option>
-              <option value="5">Sábado</option>
-              <option value="6">Domingo</option>
+            <span>Filtrar Setor (Tela e A4)</span>
+            <select id="filtroSetor">
+              <option value="TODOS">Todos os setores</option>
             </select>
           </label>
         </div>
+
+        <div class="form-row" style="margin-top: 0.7rem;">
+          <label class="field">
+            <span>Adicionar Feriado (data real)</span>
+            <input type="date" id="inputFeriadoData" />
+          </label>
+          <button type="button" id="btnAddFeriado" class="btn btn-secondary">Marcar FE</button>
+        </div>
+        <div id="listaFeriados" class="tags"></div>
+
         <p class="hint">
           <strong>Regras aplicadas:</strong>
           <span class="badge badge-F">Dom</span> é <strong>folga fixa</strong> para todos.
-          De <strong>Seg a Sáb</strong>, clique em qualquer célula para alternar entre
-          <span class="badge badge-T">T</span> Trabalho,
-          <span class="badge badge-F">F</span> Folga Rotativa e
-          <span class="badge badge-FE">FE</span> Feriado.
+          De <strong>Seg a Sáb</strong>, clique em qualquer célula para alternar
+          <span class="badge badge-T">T</span> /
+          <span class="badge badge-F">F</span> /
+          <span class="badge badge-FE">FE</span>.
+          Na visão mensal, clique no <strong>nome</strong> para editar horários ou Acordo/CCT.
         </p>
       </div>
     </section>
@@ -188,7 +199,6 @@
         <div id="resumoGeral" class="resumo"></div>
       </div>
 
-      <!-- Legenda fixa -->
       <div class="legenda">
         <span><span class="badge badge-T">T</span> Trabalho</span>
         <span><span class="badge badge-F">F</span> Folga Semanal (DSR)</span>
@@ -209,6 +219,56 @@
       <div id="painelAlertas" class="alertas-list"></div>
     </section>
   </main>
+
+  <!-- Modal de Edição Rápida (funciona na visão Mensal e Semanal) -->
+  <div id="modalEditarFunc" class="modal-backdrop no-print" hidden>
+    <div class="modal-card">
+      <h2>Editar Funcionário</h2>
+      <form id="formModalEditar" class="form-stack">
+        <input type="hidden" id="editFuncId" />
+        <div class="form-row">
+          <label class="field">
+            <span>Nome</span>
+            <input type="text" id="editFuncNome" required />
+          </label>
+          <label class="field">
+            <span>Setor</span>
+            <select id="editFuncSetor" required></select>
+          </label>
+          <label class="field" style="max-width: 140px;">
+            <span>Regime</span>
+            <select id="editFuncRegime">
+              <option value="42">42h (8h24/dia)</option>
+              <option value="40">40h (8h00/dia)</option>
+            </select>
+          </label>
+        </div>
+        <div class="form-row">
+          <label class="field-sm"><span>Seg–Sex Ent.</span><input type="time" id="editFuncEntrada" required /></label>
+          <label class="field-sm"><span>Int. Início</span><input type="time" id="editFuncIntInicio" required /></label>
+          <label class="field-sm"><span>Int. Fim</span><input type="time" id="editFuncIntFim" required /></label>
+          <label class="field-sm"><span>Saída</span><input type="time" id="editFuncSaida" required /></label>
+        </div>
+        <div class="form-row">
+          <label class="field-sm"><span>Sáb Ent.</span><input type="time" id="editFuncSabEntrada" required /></label>
+          <label class="field-sm"><span>Int. Início</span><input type="time" id="editFuncSabIntInicio" required /></label>
+          <label class="field-sm"><span>Int. Fim</span><input type="time" id="editFuncSabIntFim" required /></label>
+          <label class="field-sm"><span>Saída</span><input type="time" id="editFuncSabSaida" required /></label>
+        </div>
+        <label class="checkbox-inline">
+          <input type="checkbox" id="editFuncAcordo42" />
+          <span>Acordo/CCT confirmado para 42h semanais</span>
+        </label>
+        <div class="modal-actions">
+          <button type="button" id="btnExcluirModal" class="btn btn-danger">Excluir</button>
+          <div style="display:flex; gap:0.5rem;">
+            <button type="button" id="btnFecharModalEdit" class="btn btn-secondary">Cancelar</button>
+            <button type="submit" class="btn btn-primary">Salvar Alterações</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
 
   <!-- Modal de Pré-visualização / Impressão A4 -->
   <div id="modalA4" class="modal-a4" hidden>
