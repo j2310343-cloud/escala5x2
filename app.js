@@ -74,6 +74,22 @@ function formatarDiaMes(iso) {
   return `${d}/${m}`;
 }
 
+function estaForaNoDia(func, iso) {
+  if (!func.foraEscala) return false;
+  if (func.dataSaida && iso < func.dataSaida) return false;
+  if (func.dataRetorno && iso >= func.dataRetorno) return false;
+  return true;
+}
+
+function textoForaEscala(func) {
+  if (!func.foraEscala) return "";
+  const motivo = func.motivoFora?.trim() || "Fora da escala";
+  const inicio = func.dataSaida ? `a partir de ${formatarDataBR(func.dataSaida)}` : "";
+  const retorno = func.dataRetorno ? `retorno ${formatarDataBR(func.dataRetorno)}` : "sem previsão de retorno";
+  const partes = [inicio, retorno].filter(Boolean).join(" • ");
+  return `${motivo} (${partes})`;
+}
+
 function diaSemanaIndex(iso) {
   const g = parseISO(iso).getDay();
   return g === 0 ? 6 : g - 1; // 0=Seg .. 5=Sáb, 6=Dom
@@ -140,6 +156,10 @@ function migrarFormatoSeNecessario(dados) {
   funcs.forEach((f) => {
     if (!f.agenda) f.agenda = {};
     if (typeof f.acordo42Confirmado !== "boolean") f.acordo42Confirmado = false;
+    if (typeof f.foraEscala !== "boolean") f.foraEscala = false;
+    if (typeof f.motivoFora !== "string") f.motivoFora = "";
+    if (typeof f.dataSaida !== "string") f.dataSaida = "";
+    if (typeof f.dataRetorno !== "string") f.dataRetorno = "";
     if (Array.isArray(f.dias) && Object.keys(f.agenda).length === 0) {
       obterDiasDaSemana(dataInicio).forEach((iso, idx) => {
         f.agenda[iso] = idx === 6 ? "F" : (f.dias[idx] || "T");
@@ -177,28 +197,28 @@ function carregarEstadoLocal() {
     funcionarios: [
       {
         id: 1, nome: "Atendimento 1", setor: "Atendimento", regime: 42,
-        acordo42Confirmado: false,
+        acordo42Confirmado: false, foraEscala: false, motivoFora: "", dataSaida: "", dataRetorno: "",
         entrada: "09:00", intInicio: "12:30", intFim: "13:30", saida: "18:24",
         sabEntrada: "08:00", sabIntInicio: "12:30", sabIntFim: "13:30", sabSaida: "17:24",
         agenda: {}
       },
       {
         id: 2, nome: "Atendimento 2", setor: "Atendimento", regime: 42,
-        acordo42Confirmado: false,
+        acordo42Confirmado: false, foraEscala: false, motivoFora: "", dataSaida: "", dataRetorno: "",
         entrada: "08:00", intInicio: "13:30", intFim: "14:30", saida: "17:24",
         sabEntrada: "08:00", sabIntInicio: "13:30", sabIntFim: "14:30", sabSaida: "17:24",
         agenda: {}
       },
       {
         id: 3, nome: "Técnico 1", setor: "Técnico", regime: 42,
-        acordo42Confirmado: false,
+        acordo42Confirmado: false, foraEscala: false, motivoFora: "", dataSaida: "", dataRetorno: "",
         entrada: "08:00", intInicio: "12:00", intFim: "14:00", saida: "18:24",
         sabEntrada: "08:00", sabIntInicio: "12:00", sabIntFim: "13:00", sabSaida: "17:24",
         agenda: {}
       },
       {
         id: 4, nome: "Técnico 2", setor: "Técnico", regime: 42,
-        acordo42Confirmado: false,
+        acordo42Confirmado: false, foraEscala: false, motivoFora: "", dataSaida: "", dataRetorno: "",
         entrada: "08:00", intInicio: "12:00", intFim: "14:00", saida: "18:24",
         sabEntrada: "08:00", sabIntInicio: "12:00", sabIntFim: "13:00", sabSaida: "17:24",
         agenda: {}
@@ -256,6 +276,7 @@ function calcularHorasPeriodo(func, listaISO) {
   const sab = calcularPeriodo(func.sabEntrada, func.sabIntInicio, func.sabIntFim, func.sabSaida);
   let totalMin = 0;
   listaISO.forEach((iso) => {
+    if (estaForaNoDia(func, iso)) return;
     const idx = diaSemanaIndex(iso);
     if (getStatusDia(func, iso) === "T") {
       if (idx === 5) totalMin += sab.trabalhadoMin;
@@ -275,23 +296,28 @@ function atualizarSaidaSugerida(prefixo, sufixo = "") {
   document.getElementById(`${prefixo}${sufixo}Saida`).value = minParaHHMM(ent + REGIME_MINUTOS_DIA[regime] + durInt);
 }
 
-// Distribui folgas de Seg–Sáb equilibradas por setor, respeitando feriados por data real
+// Distribui folgas de Seg–Sáb equilibradas por setor, respeitando feriados e dias ativos
 function distribuirSemana(segundaISO, deslocamento = 0) {
   const diasSemana = obterDiasDaSemana(segundaISO);
   const feriadosIdx = [0, 1, 2, 3, 4, 5].filter((i) => isFeriado(diasSemana[i]));
 
   estado.setores.forEach((setor) => {
-    const equipe = estado.funcionarios.filter((f) => f.setor === setor);
+    const equipe = estado.funcionarios.filter(
+      (f) => f.setor === setor && diasSemana.some((iso) => !estaForaNoDia(f, iso))
+    );
     const cargaDia = [0, 0, 0, 0, 0, 0];
 
     equipe.forEach((func, pos) => {
       diasSemana.forEach((iso, idx) => {
+        if (estaForaNoDia(func, iso)) return;
         if (idx === 6) setStatusDia(func, iso, "F");
         else if (isFeriado(iso)) setStatusDia(func, iso, "FE");
         else setStatusDia(func, iso, "T");
       });
 
-      const candidatos = [0, 1, 2, 3, 4, 5].filter((d) => !feriadosIdx.includes(d));
+      const candidatos = [0, 1, 2, 3, 4, 5].filter(
+        (d) => !feriadosIdx.includes(d) && !estaForaNoDia(func, diasSemana[d])
+      );
       if (candidatos.length === 0) return;
 
       const base = [5, 0, 4, 1, 3, 2];
@@ -332,7 +358,7 @@ function acaoDistribuirFolgas() {
   renderizar();
 }
 
-// Auditor Legal (CLT / 5x2 com domingo fixo) — semanal e mensal
+// Auditor Legal (CLT / 5x2 com domingo fixo) — semanal e mensal, respeitando afastamento por data
 function auditarEscala() {
   const alertas = [];
   const diasSemana = obterDiasDaSemana(estado.dataInicio);
@@ -340,24 +366,30 @@ function auditarEscala() {
   const listaPeriodo = modoVisao === "mensal" ? diasMes : diasSemana;
 
   estado.funcionarios.forEach((func) => {
+    const diasAtivosNoPeriodo = listaPeriodo.filter((iso) => !estaForaNoDia(func, iso));
+    if (diasAtivosNoPeriodo.length === 0) return;
+
+    const foraEmParteDoPeriodo = diasAtivosNoPeriodo.length < listaPeriodo.length;
     const { sem, sab, totalMin } = calcularHorasPeriodo(func, diasSemana);
     const esperadoDia = REGIME_MINUTOS_DIA[func.regime];
     const tetoSemana = func.regime * 60;
 
     if (modoVisao === "semanal") {
-      const folgasSem = diasSemana.filter((iso) => getStatusDia(func, iso) === "F").length;
-      if (folgasSem < 2) {
-        alertas.push({
-          tipo: "erro",
-          titulo: `${func.nome} (${func.setor}): Apenas ${folgasSem} folga(s) na semana`,
-          texto: `Além do domingo fixo, o regime 5x2 costuma exigir mais 1 folga rotativa entre segunda e sábado.`,
-        });
-      } else if (folgasSem > 2) {
-        alertas.push({
-          tipo: "aviso",
-          titulo: `${func.nome} (${func.setor}): ${folgasSem} folgas na semana`,
-          texto: `Há mais de 2 folgas semanais marcadas (incluindo o domingo). Confirme se há compensação ou banco de horas.`,
-        });
+      if (!foraEmParteDoPeriodo) {
+        const folgasSem = diasSemana.filter((iso) => getStatusDia(func, iso) === "F").length;
+        if (folgasSem < 2) {
+          alertas.push({
+            tipo: "erro",
+            titulo: `${func.nome} (${func.setor}): Apenas ${folgasSem} folga(s) na semana`,
+            texto: `Além do domingo fixo, o regime 5x2 costuma exigir mais 1 folga rotativa entre segunda e sábado.`,
+          });
+        } else if (folgasSem > 2) {
+          alertas.push({
+            tipo: "aviso",
+            titulo: `${func.nome} (${func.setor}): ${folgasSem} folgas na semana`,
+            texto: `Há mais de 2 folgas semanais marcadas (incluindo o domingo). Confirme se há compensação ou banco de horas.`,
+          });
+        }
       }
 
       if (totalMin > tetoSemana) {
@@ -367,10 +399,11 @@ function auditarEscala() {
           texto: `A semana ultrapassa o limite em ${minParaTexto(totalMin - tetoSemana)}.`,
         });
       }
-    } else {
+    } else if (!foraEmParteDoPeriodo) {
       const segundas = obterSegundasDoMes(estado.mesRef);
       segundas.forEach((segISO) => {
         const semISO = obterDiasDaSemana(segISO);
+        if (semISO.some((iso) => estaForaNoDia(func, iso))) return;
         const fCount = semISO.filter((iso) => getStatusDia(func, iso) === "F").length;
         if (fCount < 2) {
           alertas.push({
@@ -407,8 +440,8 @@ function auditarEscala() {
       }
     }
 
-    // Feriados por data real no período ativo
-    listaPeriodo.forEach((iso) => {
+    // Feriados por data real nos dias ativos
+    diasAtivosNoPeriodo.forEach((iso) => {
       if (diaSemanaIndex(iso) === 6 || !isFeriado(iso)) return;
       const st = getStatusDia(func, iso);
       if (st === "F") {
@@ -458,7 +491,12 @@ function auditarEscala() {
       }
     });
 
-    if (getStatusDia(func, diasSemana[4]) === "T" && getStatusDia(func, diasSemana[5]) === "T") {
+    if (
+      !estaForaNoDia(func, diasSemana[4]) &&
+      !estaForaNoDia(func, diasSemana[5]) &&
+      getStatusDia(func, diasSemana[4]) === "T" &&
+      getStatusDia(func, diasSemana[5]) === "T"
+    ) {
       const descansoMin = (horaParaMin(func.sabEntrada) + 1440) - horaParaMin(func.saida);
       if (descansoMin < 660) {
         alertas.push({
@@ -479,15 +517,13 @@ function auditarEscala() {
     }
   });
 
-  // Cobertura por setor em dias úteis (Seg–Sáb) — agora tanto no Semanal quanto no Mensal
+  // Cobertura por setor em dias úteis (avaliada dia a dia)
   const diasUteis = listaPeriodo.filter((iso) => diaSemanaIndex(iso) !== 6 && !isFeriado(iso));
   estado.setores.forEach((setor) => {
-    const equipe = estado.funcionarios.filter((f) => f.setor === setor);
-    if (equipe.length < 2) return;
-
-    const diasDescobertos = diasUteis.filter((iso) =>
-      equipe.every((f) => getStatusDia(f, iso) === "F")
-    );
+    const diasDescobertos = diasUteis.filter((iso) => {
+      const ativosNoDia = estado.funcionarios.filter((f) => f.setor === setor && !estaForaNoDia(f, iso));
+      return ativosNoDia.length >= 2 && ativosNoDia.every((f) => getStatusDia(f, iso) === "F");
+    });
     if (diasDescobertos.length > 0) {
       alertas.push({
         tipo: "erro",
@@ -622,9 +658,19 @@ function renderizar() {
         .join("");
 
       const tr = document.createElement("tr");
+      if (func.foraEscala && diasSemana.every((iso) => estaForaNoDia(func, iso))) {
+        tr.classList.add("row-fora");
+      }
+      const foraHtml = func.foraEscala
+        ? `<span class="fora-tag">${textoForaEscala(func)}</span>`
+        : "";
+
       tr.innerHTML = `
         <td class="left">${emEdicao ? `<select class="select-inline" data-edit="setor">${setorOptions}</select>` : func.setor}</td>
-        <td class="left">${emEdicao ? `<input type="text" class="input-inline" data-edit="nome" value="${func.nome.replace(/"/g, "&quot;")}" />` : `<strong>${func.nome}</strong>`}</td>
+        <td class="left">${emEdicao
+          ? `<input type="text" class="input-inline" data-edit="nome" value="${func.nome.replace(/"/g, "&quot;")}" />`
+          : `<button type="button" class="nome-link" data-modal-edit="${func.id}" title="Clique para editar funcionário, horários ou afastamento">${func.nome}</button>${foraHtml}`
+        }</td>
         <td>${emEdicao ? `<select class="select-inline" data-edit="regime"><option value="42" ${func.regime === 42 ? "selected" : ""}>42h</option><option value="40" ${func.regime === 40 ? "selected" : ""}>40h</option></select>` : `${func.regime}h`}</td>
         <td class="horario-cell">${
           emEdicao
@@ -648,6 +694,9 @@ function renderizar() {
         }</td>
         <td>${minParaTexto(sem.trabalhadoMin)}<br><small>Sáb: ${minParaTexto(sab.trabalhadoMin)}</small></td>
         ${diasSemana.map((iso, idx) => {
+          if (estaForaNoDia(func, iso)) {
+            return `<td class="cell-fora" title="${textoForaEscala(func)}">—</td>`;
+          }
           const val = getStatusDia(func, iso);
           if (idx === 6) return `<td class="cell-locked" title="Domingo fixo (DSR)">F</td>`;
           return `<td class="cell-status status-${val}" data-id="${func.id}" data-iso="${iso}" title="${formatarDataBR(iso)} — Clique para alternar T / F / FE">${val}</td>`;
@@ -682,12 +731,19 @@ function renderizar() {
 
     visiveis.forEach((func) => {
       const { totalMin } = calcularHorasPeriodo(func, diasMes);
-      const totalFolgas = diasMes.filter((iso) => getStatusDia(func, iso) === "F").length;
+      const totalFolgas = diasMes.filter((iso) => !estaForaNoDia(func, iso) && getStatusDia(func, iso) === "F").length;
 
       const tr = document.createElement("tr");
+      if (func.foraEscala && diasMes.every((iso) => estaForaNoDia(func, iso))) {
+        tr.classList.add("row-fora");
+      }
+      const foraHtml = func.foraEscala
+        ? `<span class="fora-tag">${textoForaEscala(func)}</span>`
+        : "";
+
       tr.innerHTML = `
         <td class="left col-sticky">
-          <button type="button" class="nome-link" data-modal-edit="${func.id}" title="Clique para editar funcionário e Acordo/CCT">${func.nome}</button>
+          <button type="button" class="nome-link" data-modal-edit="${func.id}" title="Clique para editar funcionário, Acordo/CCT ou afastamento">${func.nome}</button>${foraHtml}
         </td>
         <td class="left">${func.setor}</td>
         <td class="horario-compacto">
@@ -695,6 +751,9 @@ function renderizar() {
           <small>Sáb: ${func.sabEntrada}–${func.sabSaida} (${func.sabIntInicio}–${func.sabIntFim})</small>
         </td>
         ${diasMes.map((iso) => {
+          if (estaForaNoDia(func, iso)) {
+            return `<td class="cell-fora" title="${textoForaEscala(func)}">—</td>`;
+          }
           const val = getStatusDia(func, iso);
           if (diaSemanaIndex(iso) === 6) return `<td class="cell-locked" title="${formatarDataBR(iso)} — Domingo fixo">F</td>`;
           return `<td class="cell-status status-${val}" data-id="${func.id}" data-iso="${iso}" title="${formatarDataBR(iso)} — Clique para alternar T / F / FE">${val}</td>`;
@@ -728,7 +787,7 @@ function renderizar() {
   });
 }
 
-// Folha A4 (Paisagem) com separador discreto por setor (sem coluna Setor, Folgas ou Horas)
+// Folha A4 (Paisagem) — limpa, sem coluna/linha de setor, sem Folgas e sem Horas
 function gerarFolhaA4() {
   const folha = document.getElementById("folhaA4");
   const hojeBR = new Date().toLocaleDateString("pt-BR");
@@ -747,24 +806,23 @@ function gerarFolhaA4() {
       return `<th class="${cls}">${d}<br><small>${formatarDiaMes(iso)}</small></th>`;
     }).join("");
 
-    const bodyRows = setoresNoPrint.length === 0
+    const bodyRows = visiveis.length === 0
       ? `<tr><td colspan="11">Nenhum funcionário cadastrado.</td></tr>`
-      : setoresNoPrint.map((setor) => {
-          const grupo = visiveis.filter((f) => f.setor === setor);
-          const headerSetor = `<tr class="a4-setor-row"><td colspan="11">— ${setor} —</td></tr>`;
-          const rows = grupo.map((f) => `
-            <tr>
-              <td class="left"><strong>${f.nome}</strong></td>
+      : visiveis.map((f) => {
+          const todoFora = diasSemana.every((iso) => estaForaNoDia(f, iso));
+          return `
+            <tr${todoFora ? ' class="row-fora"' : ""}>
+              <td class="left"><strong>${f.nome}</strong>${f.foraEscala ? `<br><small style="color:#9a3412;">${textoForaEscala(f)}</small>` : ""}</td>
               <td>${f.regime}h</td>
               <td>${f.entrada}–${f.saida} (Int: ${f.intInicio}–${f.intFim})</td>
               <td>${f.sabEntrada}–${f.sabSaida} (Int: ${f.sabIntInicio}–${f.sabIntFim})</td>
               ${diasSemana.map((iso, i) => {
+                if (estaForaNoDia(f, iso)) return `<td class="cell-fora">—</td>`;
                 const val = getStatusDia(f, iso);
                 return i === 6 ? `<td class="col-dom">F</td>` : `<td class="status-${val}"><strong>${val}</strong></td>`;
               }).join("")}
             </tr>
-          `).join("");
-          return headerSetor + rows;
+          `;
         }).join("");
 
     tabelaHtml = `
@@ -794,27 +852,26 @@ function gerarFolhaA4() {
       return `<th class="${cls}">${String(dt.getDate()).padStart(2, "0")}<br>${DIAS_CURTOS[dt.getDay()]}</th>`;
     }).join("");
 
-    const bodyRows = setoresNoPrint.length === 0
+    const bodyRows = visiveis.length === 0
       ? `<tr><td colspan="${totalCols}">Nenhum funcionário cadastrado.</td></tr>`
-      : setoresNoPrint.map((setor) => {
-          const grupo = visiveis.filter((f) => f.setor === setor);
-          const headerSetor = `<tr class="a4-setor-row"><td colspan="${totalCols}">— ${setor} —</td></tr>`;
-          const rows = grupo.map((f) => `
-            <tr>
-              <td class="left"><strong>${f.nome}</strong></td>
+      : visiveis.map((f) => {
+          const todoFora = diasMes.every((iso) => estaForaNoDia(f, iso));
+          return `
+            <tr${todoFora ? ' class="row-fora"' : ""}>
+              <td class="left"><strong>${f.nome}</strong>${f.foraEscala ? `<br><small style="color:#9a3412;">${textoForaEscala(f)}</small>` : ""}</td>
               <td class="horario-compacto-a4">
                 ${f.entrada}–${f.saida} (${f.intInicio}–${f.intFim})<br>
                 Sáb: ${f.sabEntrada}–${f.sabSaida} (${f.sabIntInicio}–${f.sabIntFim})
               </td>
               ${diasMes.map((iso) => {
+                if (estaForaNoDia(f, iso)) return `<td class="cell-fora">—</td>`;
                 const val = getStatusDia(f, iso);
                 return diaSemanaIndex(iso) === 6
                   ? `<td class="col-dom">F</td>`
                   : `<td class="status-${val}"><strong>${val}</strong></td>`;
               }).join("")}
             </tr>
-          `).join("");
-          return headerSetor + rows;
+          `;
         }).join("");
 
     tabelaHtml = `
@@ -844,10 +901,11 @@ function gerarFolhaA4() {
       </div>
     </div>
 
-    <div class="legenda" style="margin-bottom: 0.2rem; font-size: 0.76rem;">
+    <div class="legenda" style="margin-bottom: 0.15rem; font-size: 0.72rem;">
       <span><span class="badge badge-T">T</span> Trabalho</span>
       <span><span class="badge badge-F">F</span> Folga Semanal (DSR)</span>
       <span><span class="badge badge-FE">FE</span> Feriado</span>
+      <span><span class="badge badge-FORA">—</span> Fora da escala</span>
     </div>
 
     ${tabelaHtml}
@@ -860,7 +918,7 @@ function gerarFolhaA4() {
   `;
 }
 
-// Modal de edição rápida (visão mensal)
+// Modal de edição rápida (visão mensal e semanal)
 function abrirModalEditar(id) {
   const func = estado.funcionarios.find((f) => f.id === id);
   if (!func) return;
@@ -882,8 +940,20 @@ function abrirModalEditar(id) {
   document.getElementById("editFuncSabIntFim").value = func.sabIntFim;
   document.getElementById("editFuncSabSaida").value = func.sabSaida;
   document.getElementById("editFuncAcordo42").checked = Boolean(func.acordo42Confirmado);
+
+  const chkFora = document.getElementById("editFuncForaEscala");
+  chkFora.checked = Boolean(func.foraEscala);
+  document.getElementById("editFuncMotivoFora").value = func.motivoFora || "";
+  document.getElementById("editFuncDataSaida").value = func.dataSaida || "";
+  document.getElementById("editFuncDataRetorno").value = func.dataRetorno || "";
+  document.getElementById("wrapForaEscala").hidden = !chkFora.checked;
+
   document.getElementById("modalEditarFunc").hidden = false;
 }
+
+document.getElementById("editFuncForaEscala").addEventListener("change", (e) => {
+  document.getElementById("wrapForaEscala").hidden = !e.target.checked;
+});
 
 document.getElementById("formModalEditar").addEventListener("submit", (e) => {
   e.preventDefault();
@@ -904,6 +974,12 @@ document.getElementById("formModalEditar").addEventListener("submit", (e) => {
   func.sabIntFim = document.getElementById("editFuncSabIntFim").value;
   func.sabSaida = document.getElementById("editFuncSabSaida").value;
   func.acordo42Confirmado = document.getElementById("editFuncAcordo42").checked;
+
+  const fora = document.getElementById("editFuncForaEscala").checked;
+  func.foraEscala = fora;
+  func.motivoFora = fora ? document.getElementById("editFuncMotivoFora").value.trim() : "";
+  func.dataSaida = fora ? document.getElementById("editFuncDataSaida").value : "";
+  func.dataRetorno = fora ? document.getElementById("editFuncDataRetorno").value : "";
 
   document.getElementById("modalEditarFunc").hidden = true;
   salvarEstado();
@@ -1039,6 +1115,10 @@ document.getElementById("formSetor").addEventListener("submit", (e) => {
       setor: nome,
       regime,
       acordo42Confirmado: false,
+      foraEscala: false,
+      motivoFora: "",
+      dataSaida: "",
+      dataRetorno: "",
       entrada: document.getElementById("setorEntrada").value,
       intInicio: document.getElementById("setorIntInicio").value,
       intFim: document.getElementById("setorIntFim").value,
@@ -1068,6 +1148,10 @@ document.getElementById("formFunc").addEventListener("submit", (e) => {
     setor,
     regime,
     acordo42Confirmado: false,
+    foraEscala: false,
+    motivoFora: "",
+    dataSaida: "",
+    dataRetorno: "",
     entrada: document.getElementById("funcEntrada").value,
     intInicio: document.getElementById("funcIntInicio").value,
     intFim: document.getElementById("funcIntFim").value,
@@ -1096,7 +1180,7 @@ document.getElementById("tbodyEscala").addEventListener("click", (e) => {
     const id = Number(cell.dataset.id);
     const iso = cell.dataset.iso;
     const func = estado.funcionarios.find((f) => f.id === id);
-    if (!func || !iso || diaSemanaIndex(iso) === 6) return;
+    if (!func || !iso || diaSemanaIndex(iso) === 6 || estaForaNoDia(func, iso)) return;
     const atual = getStatusDia(func, iso);
     const ordem = ["T", "F", "FE"];
     setStatusDia(func, iso, ordem[(ordem.indexOf(atual) + 1) % ordem.length]);
@@ -1196,7 +1280,7 @@ document.addEventListener("keydown", (e) => {
 document.getElementById("btnExportar").addEventListener("click", () => {
   const listaISO = modoVisao === "mensal" ? obterDiasDoMes(estado.mesRef) : obterDiasDaSemana(estado.dataInicio);
   const header = [
-    "Setor", "Funcionario", "Regime",
+    "Setor", "Funcionario", "Regime", "Fora_Escala", "Motivo", "Saida_Fora", "Retorno",
     "SegSex_Entrada", "SegSex_IntInicio", "SegSex_IntFim", "SegSex_Saida",
     "Sab_Entrada", "Sab_IntInicio", "Sab_IntFim", "Sab_Saida",
     ...listaISO.map(formatarDiaMes),
@@ -1207,9 +1291,13 @@ document.getElementById("btnExportar").addEventListener("click", () => {
     const { totalMin } = calcularHorasPeriodo(f, listaISO);
     return [
       f.setor, f.nome, `${f.regime}h`,
+      f.foraEscala ? "SIM" : "NAO",
+      f.motivoFora || "",
+      f.dataSaida ? formatarDataBR(f.dataSaida) : "",
+      f.dataRetorno ? formatarDataBR(f.dataRetorno) : "",
       f.entrada, f.intInicio, f.intFim, f.saida,
       f.sabEntrada, f.sabIntInicio, f.sabIntFim, f.sabSaida,
-      ...listaISO.map((iso) => getStatusDia(f, iso)),
+      ...listaISO.map((iso) => (estaForaNoDia(f, iso) ? "—" : getStatusDia(f, iso))),
       minParaTexto(totalMin),
     ].join(";");
   });

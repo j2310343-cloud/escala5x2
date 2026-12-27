@@ -199,6 +199,30 @@ body {
   cursor: pointer;
 }
 
+.fora-escala-box {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.65rem 0.75rem;
+}
+
+.fora-tag {
+  display: block;
+  margin-top: 0.15rem;
+  font-size: 0.69rem;
+  font-weight: 600;
+  color: #9a3412;
+  background: #ffedd5;
+  padding: 0.08rem 0.35rem;
+  border-radius: 4px;
+  width: fit-content;
+  white-space: normal;
+}
+
+tr.row-fora {
+  opacity: 0.78;
+}
+
 input, select {
   padding: 0.45rem 0.6rem;
   border: 1px solid var(--border);
@@ -348,9 +372,9 @@ td.horario-compacto {
 
 td.horario-compacto-a4 {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.62rem;
+  font-size: 0.6rem;
   text-align: left;
-  line-height: 1.2;
+  line-height: 1.15;
 }
 
 .edit-grid { display: grid; grid-template-columns: repeat(2, auto); gap: 0.2rem; justify-content: center; }
@@ -358,6 +382,12 @@ td.horario-cell input[type="time"] { padding: 0.18rem 0.25rem; font-size: 0.74re
 
 td.cell-status { cursor: pointer; font-weight: 700; user-select: none; min-width: 30px; }
 td.cell-locked { cursor: not-allowed; background: var(--dom-bg); color: var(--ok-text); font-weight: 700; }
+td.cell-fora {
+  background: #f1f5f9 !important;
+  color: #94a3b8 !important;
+  font-weight: 600;
+  cursor: not-allowed;
+}
 
 td.status-T { background: #f8fafc; color: #334155; }
 td.status-F { background: var(--ok-bg); color: var(--ok-text); }
@@ -367,6 +397,7 @@ td.status-FE { background: var(--info-bg); color: var(--info-text); }
 .badge-T { background: #e2e8f0; color: #334155; }
 .badge-F { background: var(--ok-bg); color: var(--ok-text); }
 .badge-FE { background: var(--info-bg); color: var(--info-text); }
+.badge-FORA { background: #f1f5f9; color: #64748b; }
 
 .acoes-cell { display: flex; gap: 0.3rem; justify-content: center; }
 
@@ -397,7 +428,7 @@ td.status-FE { background: var(--info-bg); color: var(--info-text); }
 }
 .modal-card {
   width: 100%;
-  max-width: 560px;
+  max-width: 600px;
   background: #fff;
   border-radius: 12px;
   padding: 1.25rem 1.4rem;
@@ -445,12 +476,12 @@ td.status-FE { background: var(--info-bg); color: var(--info-text); }
   min-height: 210mm;
   background: #fff;
   color: #111827;
-  padding: 8mm 10mm;
+  padding: 6mm 8mm;
   border-radius: 4px;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
   display: flex;
   flex-direction: column;
-  gap: 0.6rem;
+  gap: 0.45rem;
 }
 
 .a4-header {
@@ -458,54 +489,44 @@ td.status-FE { background: var(--info-bg); color: var(--info-text); }
   justify-content: space-between;
   align-items: flex-end;
   border-bottom: 2px solid #0f172a;
-  padding-bottom: 0.4rem;
+  padding-bottom: 0.3rem;
 }
-.a4-header h2 { font-size: 1.1rem; color: #0f172a; }
-.a4-header p { font-size: 0.78rem; color: #475569; }
-.a4-meta { text-align: right; font-size: 0.76rem; color: #334155; }
+.a4-header h2 { font-size: 1.05rem; color: #0f172a; }
+.a4-header p { font-size: 0.76rem; color: #475569; }
+.a4-meta { text-align: right; font-size: 0.74rem; color: #334155; }
 
-.a4-table { width: 100%; border-collapse: collapse; font-size: 0.72rem; }
-.a4-table.a4-mensal { font-size: 0.67rem; }
+.a4-table { width: 100%; border-collapse: collapse; font-size: 0.7rem; }
+.a4-table.a4-mensal { font-size: 0.65rem; }
 
 .a4-table th,
 .a4-table td {
   border: 1px solid #94a3b8;
-  padding: 0.24rem 0.22rem;
+  padding: 0.18rem 0.2rem;
   text-align: center;
   white-space: nowrap;
 }
 .a4-table.a4-mensal th,
-.a4-table.a4-mensal td { padding: 0.2rem 0.14rem; }
+.a4-table.a4-mensal td { padding: 0.16rem 0.12rem; }
 
 .a4-table th { background: #f1f5f9; font-weight: 700; color: #0f172a; }
 .a4-table th.col-dom,
 .a4-table td.col-dom { background: #dcfce7; color: #166534; font-weight: 700; }
 .a4-table th.col-feriado { background: #e0f2fe; color: #075985; }
 
-.a4-setor-row td {
-  background: #e2e8f0 !important;
-  color: #0f172a;
-  font-weight: 700;
-  font-size: 0.72rem;
-  text-align: left !important;
-  padding: 0.22rem 0.45rem !important;
-  letter-spacing: 0.02em;
-}
-
 .a4-table tr { page-break-inside: avoid; }
 
 .a4-footer {
   margin-top: auto;
-  padding-top: 1.1rem;
+  padding-top: 0.85rem;
   display: flex;
   justify-content: space-between;
   gap: 2rem;
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   color: #334155;
 }
-.a4-assinatura { flex: 1; text-align: center; border-top: 1px solid #475569; padding-top: 0.25rem; }
+.a4-assinatura { flex: 1; text-align: center; border-top: 1px solid #475569; padding-top: 0.22rem; }
 
-@page { size: A4 landscape; margin: 6mm; }
+@page { size: A4 landscape; margin: 5mm; }
 
 @media print {
   * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
