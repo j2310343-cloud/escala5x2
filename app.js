@@ -153,6 +153,40 @@ function textoForaEscala(func) {
   return `${motivo} (${partes})`;
 }
 
+// Verifica pendências de folgas (F) para destacar a linha em vermelho na tela
+function verificarPendenciaFolgas(func, modo, diasSemana, diasMes) {
+  if (modo === "semanal") {
+    const ativos = diasSemana.filter((iso) => !estaForaNoDia(func, iso));
+    if (ativos.length < 7) return null;
+    const folgas = diasSemana.filter((iso) => getStatusDia(func, iso) === "F").length;
+    if (folgas < 2) {
+      return `Falta ${2 - folgas} folga(s) na semana`;
+    }
+    return null;
+  }
+
+  // Modo mensal — regra da Portaria MTE nº 2.041/2026
+  const ativosMes = diasMes.filter((iso) => !estaForaNoDia(func, iso));
+  if (ativosMes.length < diasMes.length) return null;
+
+  const segundas = obterSegundasDoMes(estado.mesRef);
+  for (const segISO of segundas) {
+    const semISO = obterDiasDaSemana(segISO);
+    if (semISO.some((iso) => estaForaNoDia(func, iso))) continue;
+    const fCount = semISO.filter((iso) => getStatusDia(func, iso) === "F").length;
+    if (fCount < 2) {
+      return `Semana ${formatarDiaMes(segISO)} sem 2 folgas`;
+    }
+  }
+
+  const minMensal = Math.ceil((diasMes.length * 2) / 7);
+  const folgasMes = diasMes.filter((iso) => getStatusDia(func, iso) === "F").length;
+  if (folgasMes < minMensal) {
+    return `Apenas ${folgasMes}/${minMensal} folgas no mês`;
+  }
+  return null;
+}
+
 function diaSemanaIndex(iso) {
   const g = parseISO(iso).getDay();
   return g === 0 ? 6 : g - 1; // 0=Seg .. 5=Sáb, 6=Dom
@@ -422,7 +456,7 @@ function acaoDistribuirFolgas() {
   renderizar();
 }
 
-// Auditor Legal (CLT / 5x2 com domingo fixo) — semanal e mensal, respeitando afastamento por data
+// Auditor Legal (EC nº 141/2026, Portaria MTE nº 2.041/2026, ADIs 8.041/8.042, CLT e Lei nº 605/1949)
 function auditarEscala() {
   const alertas = [];
   const diasSemana = obterDiasDaSemana(estado.dataInicio);
@@ -445,13 +479,15 @@ function auditarEscala() {
           alertas.push({
             tipo: "erro",
             titulo: `${func.nome} (${func.setor}): Apenas ${folgasSem} folga(s) na semana`,
-            texto: `Além do domingo fixo, o regime 5x2 costuma exigir mais 1 folga rotativa entre segunda e sábado.`,
+            texto: `Além do domingo fixo, o regime 5x2 exige mais 1 folga rotativa entre segunda e sábado.`,
+            baseLegal: "EC nº 141/2026, arts. 1º e 2º (CF/88, art. 7º, XV) • CLT, art. 67",
           });
         } else if (folgasSem > 2) {
           alertas.push({
             tipo: "aviso",
             titulo: `${func.nome} (${func.setor}): ${folgasSem} folgas na semana`,
             texto: `Há mais de 2 folgas semanais marcadas (incluindo o domingo). Confirme se há compensação ou banco de horas.`,
+            baseLegal: "CLT, art. 59, §§ 2º e 5º (compensação / banco de horas)",
           });
         }
       }
@@ -461,6 +497,7 @@ function auditarEscala() {
           tipo: "erro",
           titulo: `${func.nome} (${func.setor}): Excesso semanal (${minParaTexto(totalMin)} / ${func.regime}h00)`,
           texto: `A semana ultrapassa o limite em ${minParaTexto(totalMin - tetoSemana)}.`,
+          baseLegal: "EC nº 141/2026 (CF/88, art. 7º, XIII) • CLT, arts. 58 e 59",
         });
       }
     } else if (!foraEmParteDoPeriodo) {
@@ -474,32 +511,28 @@ function auditarEscala() {
             tipo: "erro",
             titulo: `${func.nome} (${func.setor}): Semana de ${formatarDiaMes(segISO)} com ${fCount} folga(s)`,
             texto: `Aloque mais 1 folga rotativa entre segunda e sábado nessa semana (ou clique em "Gerar Rodízio Mensal").`,
+            baseLegal: "EC nº 141/2026, arts. 1º e 2º (CF/88, art. 7º, XV) • CLT, art. 67",
           });
         }
       });
 
+      const minMensal = Math.ceil((diasMes.length * 2) / 7);
       const folgasMes = diasMes.filter((iso) => getStatusDia(func, iso) === "F").length;
       const feriadosMes = diasMes.filter((iso) => getStatusDia(func, iso) === "FE").length;
-      const domingosMes = diasMes.filter((iso) => diaSemanaIndex(iso) === 6).length;
-      const refMensal = domingosMes >= 5 ? 9 : 8;
 
-      if (folgasMes < 8) {
+      if (folgasMes < minMensal) {
         alertas.push({
           tipo: "erro",
           titulo: `${func.nome} (${func.setor}): Apenas ${folgasMes} folga(s) no mês (${estado.mesRef})`,
-          texto: `Na escala 5x2, um mês completo costuma exigir no mínimo 8 folgas (F), sem contar feriados (${feriadosMes} FE).`,
-        });
-      } else if (folgasMes < refMensal) {
-        alertas.push({
-          tipo: "aviso",
-          titulo: `${func.nome} (${func.setor}): ${folgasMes} folgas no mês (${domingosMes} domingos em ${estado.mesRef})`,
-          texto: `Com 5 domingos no mês, o esperado na escala 5x2 costuma ser de 9 a 10 folgas (F).`,
+          texto: `Para um mês de ${diasMes.length} dias na escala 5x2, o mínimo calculado é de ${minMensal} folgas (F), sem contar feriados (${feriadosMes} FE).`,
+          baseLegal: "Portaria MTE nº 2.041/2026, art. 4º, §§ 3º e 4º • EC nº 141/2026",
         });
       } else if (folgasMes > 10) {
         alertas.push({
           tipo: "aviso",
           titulo: `${func.nome} (${func.setor}): ${folgasMes} folgas no mês (${estado.mesRef})`,
           texto: `Acima da faixa típica de 8 a 10 folgas. Confirme se há compensação, férias ou banco de horas.`,
+          baseLegal: "CLT, art. 59, §§ 2º e 5º (compensação / banco de horas)",
         });
       }
     }
@@ -512,13 +545,15 @@ function auditarEscala() {
         alertas.push({
           tipo: "erro",
           titulo: `${func.nome} (${func.setor}): Folga rotativa no feriado (${formatarDiaMes(iso)})`,
-          texto: `O feriado geralmente não substitui a folga semanal (Lei 605/49). Marque ${formatarDiaMes(iso)} como FE e mova a folga (F).`,
+          texto: `O feriado geralmente não substitui a folga semanal. Marque ${formatarDiaMes(iso)} como FE e mova a folga (F).`,
+          baseLegal: "Lei nº 605/1949, art. 9º (feriado não absorve o DSR)",
         });
       } else if (st === "T") {
         alertas.push({
           tipo: "aviso",
           titulo: `${func.nome} (${func.setor}): Trabalhando no feriado (${formatarDiaMes(iso)})`,
           texto: `Trabalho em feriado geralmente exige pagamento em dobro, folga compensatória ou previsão em acordo/convenção.`,
+          baseLegal: "Lei nº 605/1949, art. 9º • Súmula 146 do TST",
         });
       }
     });
@@ -532,13 +567,15 @@ function auditarEscala() {
           alertas.push({
             tipo: "erro",
             titulo: `${func.nome} (${func.setor}): Intervalo curto no ${label} (${minParaTexto(dados.intervaloMin)})`,
-            texto: `Acima de 6h/dia, o art. 71 da CLT exige no mínimo 1h00 de intervalo (redução só via acordo/CCT).`,
+            texto: `Acima de 6h/dia, o intervalo mínimo padrão é de 1h00 (redução só via acordo ou convenção coletiva).`,
+            baseLegal: "CLT, art. 71, caput e § 4º • CLT, art. 611-A, III",
           });
         } else if (dados.intervaloMin > 120) {
           alertas.push({
             tipo: "aviso",
             titulo: `${func.nome} (${func.setor}): Intervalo acima de 2h no ${label} (${minParaTexto(dados.intervaloMin)})`,
-            texto: `Pelo art. 71 da CLT, intervalos acima de 2h00 exigem previsão em acordo escrito ou CCT.`,
+            texto: `Intervalos acima de 2h00 exigem previsão em acordo escrito ou convenção coletiva.`,
+            baseLegal: "CLT, art. 71, caput",
           });
         }
       }
@@ -551,6 +588,7 @@ function auditarEscala() {
           texto: diff > 0
             ? `Gera ${minParaTexto(diff)} extras por dia. Ajuste entrada, intervalo ou saída.`
             : `Está ${minParaTexto(Math.abs(diff))} abaixo do padrão diário de ${minParaTexto(esperadoDia)}.`,
+          baseLegal: "CF/88, art. 7º, XIII • CLT, arts. 58 e 59",
         });
       }
     });
@@ -566,7 +604,8 @@ function auditarEscala() {
         alertas.push({
           tipo: "erro",
           titulo: `${func.nome} (${func.setor}): Interjornada curta Sex→Sáb (${minParaTexto(descansoMin)})`,
-          texto: `O art. 66 da CLT exige no mínimo 11h00 de descanso entre jornadas.`,
+          texto: `É obrigatório respeitar o descanso mínimo de 11h00 entre duas jornadas de trabalho.`,
+          baseLegal: "CLT, art. 66",
         });
       }
     }
@@ -575,7 +614,8 @@ function auditarEscala() {
       alertas.push({
         tipo: "aviso",
         titulo: `${func.nome} (${func.setor}): Regime 42h semanais (8h24/dia)`,
-        texto: `Confirme se há acordo ou convenção coletiva vigente autorizando os 24 min diários acima do limite padrão de 8h/dia.`,
+        texto: `Confirme se há acordo ou convenção coletiva vigente autorizando os 24 min diários acima do limite padrão de 8h/dia na transição (42h → 40h).`,
+        baseLegal: "EC nº 141/2026 (transição) • STF — ADIs 8.041 e 8.042 • CLT, art. 59, § 2º e art. 611-A, I",
         confirmar42Id: func.id,
       });
     }
@@ -593,6 +633,7 @@ function auditarEscala() {
         tipo: "erro",
         titulo: `Setor "${setor}": Equipe inteira de folga em ${diasDescobertos.map(formatarDiaMes).join(", ")}`,
         texto: `O setor ficará descoberto neste(s) dia(s) útil(is). Clique em "${modoVisao === "mensal" ? "Gerar Rodízio Mensal" : "Distribuir Folgas (Seg–Sáb)"}".`,
+        baseLegal: "Regra operacional interna (continuidade do atendimento)",
       });
     }
   });
@@ -602,6 +643,7 @@ function auditarEscala() {
       tipo: "ok",
       titulo: "Escala e horários sem inconsistências!",
       texto: "Domingo fixo mantido, cobertura por setor preservada e jornadas dentro dos parâmetros validados.",
+      baseLegal: "EC nº 141/2026 • Portaria MTE nº 2.041/2026 • CLT",
     });
   }
 
@@ -725,6 +767,10 @@ function renderizar() {
       if (func.foraEscala && diasSemana.every((iso) => estaForaNoDia(func, iso))) {
         tr.classList.add("row-fora");
       }
+      const erroFolga = verificarPendenciaFolgas(func, "semanal", diasSemana, []);
+      if (erroFolga) tr.classList.add("row-alerta-erro");
+      const erroHtml = erroFolga ? `<span class="erro-tag">⚠ ${escaparHTML(erroFolga)}</span>` : "";
+
       const foraTxtEsc = escaparHTML(textoForaEscala(func));
       const foraHtml = func.foraEscala
         ? `<span class="fora-tag">${foraTxtEsc}</span>`
@@ -736,7 +782,7 @@ function renderizar() {
         <td class="left">${emEdicao ? `<select class="select-inline" data-edit="setor">${setorOptions}</select>` : setorEsc}</td>
         <td class="left">${emEdicao
           ? `<input type="text" class="input-inline" data-edit="nome" value="${nomeEsc}" />`
-          : `<button type="button" class="nome-link" data-modal-edit="${func.id}" title="Clique para editar funcionário, horários ou afastamento">${nomeEsc}</button>${foraHtml}`
+          : `<button type="button" class="nome-link" data-modal-edit="${func.id}" title="Clique para editar funcionário, horários ou afastamento">${nomeEsc}</button>${foraHtml}${erroHtml}`
         }</td>
         <td>${emEdicao ? `<select class="select-inline" data-edit="regime"><option value="42" ${func.regime === 42 ? "selected" : ""}>42h</option><option value="40" ${func.regime === 40 ? "selected" : ""}>40h</option></select>` : `${escaparHTML(func.regime)}h`}</td>
         <td class="horario-cell">${
@@ -804,6 +850,10 @@ function renderizar() {
       if (func.foraEscala && diasMes.every((iso) => estaForaNoDia(func, iso))) {
         tr.classList.add("row-fora");
       }
+      const erroFolga = verificarPendenciaFolgas(func, "mensal", [], diasMes);
+      if (erroFolga) tr.classList.add("row-alerta-erro");
+      const erroHtml = erroFolga ? `<span class="erro-tag">⚠ ${escaparHTML(erroFolga)}</span>` : "";
+
       const foraTxtEsc = escaparHTML(textoForaEscala(func));
       const foraHtml = func.foraEscala
         ? `<span class="fora-tag">${foraTxtEsc}</span>`
@@ -813,7 +863,7 @@ function renderizar() {
 
       tr.innerHTML = `
         <td class="left col-sticky">
-          <button type="button" class="nome-link" data-modal-edit="${func.id}" title="Clique para editar funcionário, Acordo/CCT ou afastamento">${nomeEsc}</button>${foraHtml}
+          <button type="button" class="nome-link" data-modal-edit="${func.id}" title="Clique para editar funcionário, Acordo/CCT ou afastamento">${nomeEsc}</button>${foraHtml}${erroHtml}
         </td>
         <td class="left">${setorEsc}</td>
         <td class="horario-compacto">
@@ -828,7 +878,7 @@ function renderizar() {
           if (diaSemanaIndex(iso) === 6) return `<td class="cell-locked" title="${formatarDataBR(iso)} — Domingo fixo">F</td>`;
           return `<td class="cell-status status-${val}" data-id="${func.id}" data-iso="${iso}" title="${formatarDataBR(iso)} — Clique para alternar T / F / FE">${val}</td>`;
         }).join("")}
-        <td><strong>${totalFolgas}</strong></td>
+        <td class="${erroFolga ? "badge-erro-num" : ""}"><strong>${totalFolgas}</strong></td>
         <td><strong>${minParaTexto(totalMin)}</strong></td>
       `;
       tbody.appendChild(tr);
@@ -844,11 +894,20 @@ function renderizar() {
     const div = document.createElement("div");
     div.className = `alerta alerta-${a.tipo}`;
     div.innerHTML = `<strong>${escaparHTML(a.titulo)}</strong>${escaparHTML(a.texto)}`;
+
+    if (a.baseLegal) {
+      const ref = document.createElement("div");
+      ref.className = "alerta-base";
+      ref.textContent = `Base legal: ${a.baseLegal}`;
+      div.appendChild(ref);
+    }
+
     if (a.confirmar42Id) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "btn btn-secondary btn-sm";
       btn.style.marginTop = "0.45rem";
+      btn.style.display = "block";
       btn.dataset.confirmar42 = a.confirmar42Id;
       btn.textContent = "Confirmar Acordo/CCT deste funcionário";
       div.appendChild(btn);
@@ -857,7 +916,7 @@ function renderizar() {
   });
 }
 
-// Folha A4 (Paisagem) — limpa, sem coluna/linha de setor, sem Folgas e sem Horas
+// Folha A4 (Paisagem) — limpa, sem coluna/linha de setor, sem Folgas, sem Horas e sem destaque vermelho
 function gerarFolhaA4() {
   const folha = document.getElementById("folhaA4");
   const hojeBR = new Date().toLocaleDateString("pt-BR");
