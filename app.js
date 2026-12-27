@@ -138,6 +138,7 @@ function migrarFormatoSeNecessario(dados) {
 
   funcs.forEach((f) => {
     if (!f.agenda) f.agenda = {};
+    if (typeof f.acordo42Confirmado !== "boolean") f.acordo42Confirmado = false;
     if (Array.isArray(f.dias) && Object.keys(f.agenda).length === 0) {
       obterDiasDaSemana(dataInicio).forEach((iso, idx) => {
         f.agenda[iso] = idx === 6 ? "F" : (f.dias[idx] || "T");
@@ -171,24 +172,28 @@ function carregarEstadoLocal() {
     funcionarios: [
       {
         id: 1, nome: "Atendimento 1", setor: "Atendimento", regime: 42,
+        acordo42Confirmado: false,
         entrada: "09:00", intInicio: "12:30", intFim: "13:30", saida: "18:24",
         sabEntrada: "08:00", sabIntInicio: "12:30", sabIntFim: "13:30", sabSaida: "17:24",
         agenda: {}, dias: ["F", "T", "T", "T", "T", "T", "F"]
       },
       {
         id: 2, nome: "Atendimento 2", setor: "Atendimento", regime: 42,
+        acordo42Confirmado: false,
         entrada: "08:00", intInicio: "13:30", intFim: "14:30", saida: "17:24",
         sabEntrada: "08:00", sabIntInicio: "13:30", sabIntFim: "14:30", sabSaida: "17:24",
         agenda: {}, dias: ["T", "T", "T", "F", "T", "T", "F"]
       },
       {
         id: 3, nome: "Técnico 1", setor: "Técnico", regime: 42,
+        acordo42Confirmado: false,
         entrada: "08:00", intInicio: "12:00", intFim: "14:00", saida: "18:24",
         sabEntrada: "08:00", sabIntInicio: "12:00", sabIntFim: "13:00", sabSaida: "17:24",
         agenda: {}, dias: ["T", "F", "T", "T", "T", "T", "F"]
       },
       {
         id: 4, nome: "Técnico 2", setor: "Técnico", regime: 42,
+        acordo42Confirmado: false,
         entrada: "08:00", intInicio: "12:00", intFim: "14:00", saida: "18:24",
         sabEntrada: "08:00", sabIntInicio: "12:00", sabIntFim: "13:00", sabSaida: "17:24",
         agenda: {}, dias: ["T", "T", "T", "T", "T", "F", "F"]
@@ -399,6 +404,33 @@ function auditarEscala() {
           });
         }
       });
+
+      // Crítica do total de folgas (F) no mês fechado (FE não entra na conta)
+      const diasMes = obterDiasDoMes(estado.mesRef);
+      const folgasMes = diasMes.filter((iso) => getStatusDia(func, iso) === "F").length;
+      const feriadosMes = diasMes.filter((iso) => getStatusDia(func, iso) === "FE").length;
+      const domingosMes = diasMes.filter((iso) => diaSemanaIndex(iso) === 6).length;
+      const refMensal = domingosMes >= 5 ? 9 : 8;
+
+      if (folgasMes < 8) {
+        alertas.push({
+          tipo: "erro",
+          titulo: `${func.nome} (${func.setor}): Apenas ${folgasMes} folga(s) no mês (${estado.mesRef})`,
+          texto: `Na escala 5x2, um mês completo costuma exigir no mínimo 8 folgas (F), sem contar feriados (${feriadosMes} FE neste mês). Sugestão: clique em "Gerar Rodízio Mensal" ou adicione ${8 - folgasMes} folga(s) rotativa(s).`,
+        });
+      } else if (folgasMes < refMensal) {
+        alertas.push({
+          tipo: "aviso",
+          titulo: `${func.nome} (${func.setor}): ${folgasMes} folgas no mês (${domingosMes} domingos em ${estado.mesRef})`,
+          texto: `Como este mês tem 5 domingos, o esperado na escala 5x2 costuma ser de 9 a 10 folgas (F). Confira se a última/primeira semana não ficou sem folga rotativa.`,
+        });
+      } else if (folgasMes > 10) {
+        alertas.push({
+          tipo: "aviso",
+          titulo: `${func.nome} (${func.setor}): ${folgasMes} folgas no mês (${estado.mesRef})`,
+          texto: `O total está acima da faixa típica de 8 a 10 folgas da escala 5x2. Confirme se há compensação, férias ou banco de horas.`,
+        });
+      }
     }
 
     [
@@ -444,11 +476,13 @@ function auditarEscala() {
       }
     }
 
-    if (func.regime === 42) {
+    // Aviso individual de Acordo/CCT para regime de 42h
+    if (func.regime === 42 && !func.acordo42Confirmado) {
       alertas.push({
         tipo: "aviso",
         titulo: `${func.nome} (${func.setor}): Regime 42h semanais (8h24/dia)`,
         texto: `Confirme se há acordo ou convenção coletiva vigente autorizando os 24 min diários acima do limite padrão de 8h/dia.`,
+        confirmar42Id: func.id,
       });
     }
   });
@@ -683,6 +717,17 @@ function renderizar() {
     const div = document.createElement("div");
     div.className = `alerta alerta-${a.tipo}`;
     div.innerHTML = `<strong>${a.titulo}</strong>${a.texto}`;
+
+    if (a.confirmar42Id) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn btn-secondary btn-sm";
+      btn.style.marginTop = "0.45rem";
+      btn.dataset.confirmar42 = a.confirmar42Id;
+      btn.textContent = "Confirmar Acordo/CCT deste funcionário";
+      div.appendChild(btn);
+    }
+
     painelAlertas.appendChild(div);
   });
 }
@@ -889,6 +934,7 @@ document.getElementById("formSetor").addEventListener("submit", (e) => {
       nome: `${nome} ${existentes + i}`,
       setor: nome,
       regime,
+      acordo42Confirmado: false,
       entrada: document.getElementById("setorEntrada").value,
       intInicio: document.getElementById("setorIntInicio").value,
       intFim: document.getElementById("setorIntFim").value,
@@ -917,6 +963,7 @@ document.getElementById("formFunc").addEventListener("submit", (e) => {
     nome,
     setor,
     regime,
+    acordo42Confirmado: false,
     entrada: document.getElementById("funcEntrada").value,
     intInicio: document.getElementById("funcIntInicio").value,
     intFim: document.getElementById("funcIntFim").value,
@@ -958,8 +1005,12 @@ document.getElementById("tbodyEscala").addEventListener("click", (e) => {
       if (func) {
         const novoNome = tr.querySelector('input[data-edit="nome"]').value.trim();
         if (novoNome) func.nome = novoNome;
+        const regimeAntigo = func.regime;
         func.setor = tr.querySelector('select[data-edit="setor"]').value;
         func.regime = Number(tr.querySelector('select[data-edit="regime"]').value);
+        if (regimeAntigo !== 42 && func.regime === 42) {
+          func.acordo42Confirmado = false;
+        }
         func.entrada = tr.querySelector('input[data-edit="entrada"]').value;
         func.intInicio = tr.querySelector('input[data-edit="intInicio"]').value;
         func.intFim = tr.querySelector('input[data-edit="intFim"]').value;
@@ -986,6 +1037,19 @@ document.getElementById("tbodyEscala").addEventListener("click", (e) => {
     salvarEstado();
     renderizar();
   }
+});
+
+// Confirmar Acordo/CCT individualmente no Auditor Legal
+document.getElementById("painelAlertas").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-confirmar42]");
+  if (!btn) return;
+  const id = Number(btn.dataset.confirmar42);
+  const func = estado.funcionarios.find((f) => f.id === id);
+  if (!func) return;
+
+  func.acordo42Confirmado = true;
+  salvarEstado();
+  renderizar();
 });
 
 // Controles de período
