@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gestor de Escala 5x2 (Semanal / Mensal) - CLT</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- Tela de Login -->
+  <div id="telaLogin" class="login-overlay no-print">
+    <div class="login-card">
+      <h1>Gestor de Escala 5x2</h1>
+      <p>Acesso restrito — entre com seu e-mail e senha</p>
+      <form id="formLogin" class="form-stack">
+        <input type="email" id="loginEmail" placeholder="E-mail" required autocomplete="username" />
+        <input type="password" id="loginSenha" placeholder="Senha" required autocomplete="current-password" />
+        <button type="submit" class="btn btn-primary" id="btnEntrar">Entrar</button>
+        <p id="loginErro" class="login-erro" hidden></p>
+      </form>
+    </div>
+  </div>
+
+  <header class="topbar no-print">
+    <div>
+      <h1>Gestor de Escala 5x2</h1>
+      <p>Domingo fixo • 42h (8h24/dia) e 40h (8h00/dia) • Visão Semanal e Mensal</p>
+      <span id="statusNuvem" class="cloud-badge">Aguardando login...</span>
+    </div>
+    <div class="topbar-actions">
+      <div class="view-toggle" role="group" aria-label="Alternar visão">
+        <button id="btnViewSemanal" class="toggle-btn active" type="button">Semanal</button>
+        <button id="btnViewMensal" class="toggle-btn" type="button">Mensal</button>
+      </div>
+      <button id="btnGerar" class="btn btn-primary" type="button">Distribuir Folgas (Seg–Sáb)</button>
+      <button id="btnVisualizarA4" class="btn btn-success" type="button">Visualizar / Imprimir A4</button>
+      <button id="btnExportar" class="btn btn-secondary" type="button">Exportar CSV</button>
+      <button id="btnLimpar" class="btn btn-danger" type="button">Limpar Tudo</button>
+      <button id="btnSair" class="btn btn-secondary" type="button" hidden>Sair</button>
+    </div>
+  </header>
+
+  <main class="container no-print">
+    <!-- Configuração -->
+    <section class="grid-2">
+      <div class="card">
+        <h2>1. Setores e Quantitativo (Em Lote)</h2>
+        <form id="formSetor" class="form-stack">
+          <div class="form-row">
+            <input type="text" id="setorNome" placeholder="Ex: Atendimento, Técnico, Vendas" required />
+            <input type="number" id="setorQtd" min="1" max="50" value="4" title="Quantidade de funcionários" required />
+            <select id="setorRegime" title="Carga horária semanal">
+              <option value="42" selected>42h (8h24/dia)</option>
+              <option value="40">40h (8h00/dia)</option>
+            </select>
+          </div>
+          <div class="form-row">
+            <label class="field-sm">
+              <span>Seg–Sex Ent.</span>
+              <input type="time" id="setorEntrada" value="08:00" required />
+            </label>
+            <label class="field-sm">
+              <span>Início Int.</span>
+              <input type="time" id="setorIntInicio" value="12:00" required />
+            </label>
+            <label class="field-sm">
+              <span>Fim Int.</span>
+              <input type="time" id="setorIntFim" value="14:00" required />
+            </label>
+            <label class="field-sm">
+              <span>Saída</span>
+              <input type="time" id="setorSaida" value="18:24" required />
+            </label>
+          </div>
+          <div class="form-row">
+            <label class="field-sm">
+              <span>Sáb Ent.</span>
+              <input type="time" id="setorSabEntrada" value="08:00" required />
+            </label>
+            <label class="field-sm">
+              <span>Sáb Int. Início</span>
+              <input type="time" id="setorSabIntInicio" value="12:00" required />
+            </label>
+            <label class="field-sm">
+              <span>Sáb Int. Fim</span>
+              <input type="time" id="setorSabIntFim" value="13:00" required />
+            </label>
+            <label class="field-sm">
+              <span>Sáb Saída</span>
+              <input type="time" id="setorSabSaida" value="17:24" required />
+            </label>
+            <button type="submit" class="btn btn-primary">Adicionar Setor</button>
+          </div>
+        </form>
+        <div id="listaSetores" class="tags"></div>
+      </div>
+
+      <div class="card">
+        <h2>2. Período e Feriado</h2>
+        <div class="form-row">
+          <label class="field" id="wrapDataInicio">
+            <span>Início da Semana (Segunda)</span>
+            <input type="date" id="dataInicio" />
+          </label>
+          <label class="field" id="wrapMesRef" hidden>
+            <span>Mês de Referência</span>
+            <input type="month" id="mesRef" />
+          </label>
+          <label class="field">
+            <span>Feriado (opcional)</span>
+            <select id="diaFeriado">
+              <option value="-1">Sem feriado na semana</option>
+              <option value="0">Segunda-feira</option>
+              <option value="1">Terça-feira</option>
+              <option value="2">Quarta-feira</option>
+              <option value="3">Quinta-feira</option>
+              <option value="4">Sexta-feira</option>
+              <option value="5">Sábado</option>
+              <option value="6">Domingo</option>
+            </select>
+          </label>
+        </div>
+        <p class="hint">
+          <strong>Regras aplicadas:</strong>
+          <span class="badge badge-F">Dom</span> é <strong>folga fixa</strong> para todos.
+          De <strong>Seg a Sáb</strong>, clique em qualquer célula para alternar entre
+          <span class="badge badge-T">T</span> Trabalho,
+          <span class="badge badge-F">F</span> Folga Rotativa e
+          <span class="badge badge-FE">FE</span> Feriado.
+        </p>
+      </div>
+    </section>
+
+    <!-- Funcionário Individual -->
+    <section class="card">
+      <h2>3. Adicionar Funcionário Individual (Horário Próprio)</h2>
+      <form id="formFunc" class="form-stack">
+        <div class="form-row">
+          <input type="text" id="funcNome" placeholder="Nome do funcionário" required />
+          <select id="funcSetor" required></select>
+          <select id="funcRegime">
+            <option value="42" selected>42h (8h24/dia)</option>
+            <option value="40">40h (8h00/dia)</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <label class="field-sm">
+            <span>Seg–Sex Ent.</span>
+            <input type="time" id="funcEntrada" value="09:00" required />
+          </label>
+          <label class="field-sm">
+            <span>Início Int.</span>
+            <input type="time" id="funcIntInicio" value="12:30" required />
+          </label>
+          <label class="field-sm">
+            <span>Fim Int.</span>
+            <input type="time" id="funcIntFim" value="13:30" required />
+          </label>
+          <label class="field-sm">
+            <span>Saída</span>
+            <input type="time" id="funcSaida" value="18:24" required />
+          </label>
+          <label class="field-sm">
+            <span>Sáb Ent.</span>
+            <input type="time" id="funcSabEntrada" value="08:00" required />
+          </label>
+          <label class="field-sm">
+            <span>Sáb Int. Início</span>
+            <input type="time" id="funcSabIntInicio" value="12:00" required />
+          </label>
+          <label class="field-sm">
+            <span>Sáb Int. Fim</span>
+            <input type="time" id="funcSabIntFim" value="13:00" required />
+          </label>
+          <label class="field-sm">
+            <span>Sáb Saída</span>
+            <input type="time" id="funcSabSaida" value="17:24" required />
+          </label>
+          <button type="submit" class="btn btn-secondary">Incluir</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Tabela da Escala -->
+    <section class="card">
+      <div class="card-header">
+        <h2 id="tituloQuadro">Quadro da Escala 5x2 — Semanal</h2>
+        <div id="resumoGeral" class="resumo"></div>
+      </div>
+
+      <!-- Legenda fixa -->
+      <div class="legenda">
+        <span><span class="badge badge-T">T</span> Trabalho</span>
+        <span><span class="badge badge-F">F</span> Folga Semanal (DSR)</span>
+        <span><span class="badge badge-FE">FE</span> Feriado</span>
+      </div>
+
+      <div class="table-wrap">
+        <table id="tabelaEscala">
+          <thead id="theadEscala"></thead>
+          <tbody id="tbodyEscala"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Auditor Legal -->
+    <section class="card">
+      <h2>Auditor Legal (Críticas e Sugestões CLT / 5x2)</h2>
+      <div id="painelAlertas" class="alertas-list"></div>
+    </section>
+  </main>
+
+  <!-- Modal de Pré-visualização / Impressão A4 -->
+  <div id="modalA4" class="modal-a4" hidden>
+    <div class="modal-a4-toolbar no-print">
+      <span><strong>Pré-visualização A4 (Paisagem)</strong> — Confira a escala completa antes de imprimir.</span>
+      <div class="topbar-actions">
+        <button id="btnImprimirAgora" class="btn btn-success" type="button">Imprimir / Salvar PDF</button>
+        <button id="btnFecharModalA4" class="btn btn-secondary" type="button">Fechar</button>
+      </div>
+    </div>
+    <div id="folhaA4" class="folha-a4"></div>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
