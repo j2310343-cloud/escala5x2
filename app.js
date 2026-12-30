@@ -24,6 +24,7 @@ const REGIME_MINUTOS_DIA = {
 };
 
 let editandoId = null;
+let ausenciasTemp = []; // buffer de edição dentro do modal
 let modoVisao = "semanal"; // "semanal" | "mensal"
 let filtroSetor = "TODOS";
 let carregadoDaNuvem = false;
@@ -71,6 +72,7 @@ function limparSessaoVisual() {
   localStorage.removeItem(STORAGE_KEY);
   localStorage.removeItem(LEGACY_STORAGE_KEY);
   editandoId = null;
+  ausenciasTemp = [];
   filtroSetor = "TODOS";
   carregadoDaNuvem = false;
   estado = criarEstadoVazio();
@@ -83,6 +85,7 @@ function limparSessaoVisual() {
     "painelAlertas",
     "folhaA4",
     "resumoGeral",
+    "listaAusenciasModal",
   ];
   idsParaLimpar.forEach((id) => {
     const el = document.getElementById(id);
@@ -141,20 +144,38 @@ function formatarDiaMes(iso) {
   return `${d}/${m}`;
 }
 
-function estaForaNoDia(func, iso) {
-  if (!func.foraEscala) return false;
-  if (func.dataSaida && iso < func.dataSaida) return false;
-  if (func.dataRetorno && iso >= func.dataRetorno) return false;
-  return true;
+// --- Múltiplos períodos de afastamento + "-" manual por clique ---
+function obterAusenciaNoDia(func, iso) {
+  const lista = Array.isArray(func.ausencias) ? func.ausencias : [];
+  for (const a of lista) {
+    if (a.dataSaida && iso < a.dataSaida) continue;
+    if (a.dataRetorno && iso >= a.dataRetorno) continue;
+    return a;
+  }
+  return null;
 }
 
-function textoForaEscala(func) {
-  if (!func.foraEscala) return "";
-  const motivo = func.motivoFora?.trim() || "Fora da escala";
-  const inicio = func.dataSaida ? `a partir de ${formatarDataBR(func.dataSaida)}` : "";
-  const retorno = func.dataRetorno ? `retorno ${formatarDataBR(func.dataRetorno)}` : "sem previsão de retorno";
+function estaForaManualNoDia(func, iso) {
+  return Boolean(func.agenda && func.agenda[iso] === "-");
+}
+
+function estaForaNoDia(func, iso) {
+  return Boolean(obterAusenciaNoDia(func, iso) || estaForaManualNoDia(func, iso));
+}
+
+function formatarItemAusencia(a) {
+  const motivo = a.motivo?.trim() || "Fora da escala";
+  const inicio = a.dataSaida ? `a partir de ${formatarDataBR(a.dataSaida)}` : "";
+  const retorno = a.dataRetorno ? `retorno ${formatarDataBR(a.dataRetorno)}` : "sem retorno previsto";
   const partes = [inicio, retorno].filter(Boolean).join(" • ");
   return `${motivo} (${partes})`;
+}
+
+function resumoAusencias(func) {
+  const lista = Array.isArray(func.ausencias) ? func.ausencias : [];
+  if (lista.length === 0) return "";
+  if (lista.length === 1) return formatarItemAusencia(lista[0]);
+  return `${lista.length} períodos fora • ${formatarItemAusencia(lista[0])}...`;
 }
 
 function diaSemanaIndex(iso) {
@@ -253,7 +274,10 @@ function isFeriado(iso) {
 }
 
 function getStatusDia(func, iso) {
-  if (diaSemanaIndex(iso) === 6) return "F";
+  if (obterAusenciaNoDia(func, iso)) return "-";
+  if (diaSemanaIndex(iso) === 6) {
+    return estaForaManualNoDia(func, iso) ? "-" : "F";
+  }
   if (func.agenda && func.agenda[iso]) return func.agenda[iso];
   if (isFeriado(iso)) return "FE";
   return "T";
@@ -261,7 +285,11 @@ function getStatusDia(func, iso) {
 
 function setStatusDia(func, iso, status) {
   if (!func.agenda) func.agenda = {};
-  func.agenda[iso] = diaSemanaIndex(iso) === 6 ? "F" : status;
+  if (diaSemanaIndex(iso) === 6) {
+    func.agenda[iso] = status === "-" ? "-" : "F";
+    return;
+  }
+  func.agenda[iso] = status;
 }
 
 function ordenarSetores(lista) {
@@ -298,10 +326,20 @@ function migrarFormatoSeNecessario(dados) {
   funcs.forEach((f) => {
     if (!f.agenda) f.agenda = {};
     if (typeof f.acordo42Confirmado !== "boolean") f.acordo42Confirmado = false;
-    if (typeof f.foraEscala !== "boolean") f.foraEscala = false;
-    if (typeof f.motivoFora !== "string") f.motivoFora = "";
-    if (typeof f.dataSaida !== "string") f.dataSaida = "";
-    if (typeof f.dataRetorno !== "string") f.dataRetorno = "";
+
+    // Migração automática dos campos antigos únicos para a lista ausencias[]
+    if (!Array.isArray(f.ausencias)) {
+      f.ausencias = [];
+      if (f.foraEscala) {
+        f.ausencias.push({
+          id: Date.now() + Math.floor(Math.random() * 1000),
+          motivo: typeof f.motivoFora === "string" ? f.motivoFora : "",
+          dataSaida: typeof f.dataSaida === "string" ? f.dataSaida : "",
+          dataRetorno: typeof f.dataRetorno === "string" ? f.dataRetorno : "",
+        });
+      }
+    }
+
     if (Array.isArray(f.dias) && Object.keys(f.agenda).length === 0) {
       obterDiasDaSemana(dataInicio).forEach((iso, idx) => {
         f.agenda[iso] = idx === 6 ? "F" : (f.dias[idx] || "T");
@@ -345,28 +383,28 @@ function carregarEstadoLocal() {
     funcionarios: [
       {
         id: 1, nome: "Atendimento 1", setor: "Atendimento", regime: 42,
-        acordo42Confirmado: false, foraEscala: false, motivoFora: "", dataSaida: "", dataRetorno: "",
+        acordo42Confirmado: false, ausencias: [],
         entrada: "09:00", intInicio: "12:30", intFim: "13:30", saida: "18:24",
         sabEntrada: "08:00", sabIntInicio: "12:30", sabIntFim: "13:30", sabSaida: "17:24",
         agenda: {}
       },
       {
         id: 2, nome: "Atendimento 2", setor: "Atendimento", regime: 42,
-        acordo42Confirmado: false, foraEscala: false, motivoFora: "", dataSaida: "", dataRetorno: "",
+        acordo42Confirmado: false, ausencias: [],
         entrada: "08:00", intInicio: "13:30", intFim: "14:30", saida: "17:24",
         sabEntrada: "08:00", sabIntInicio: "13:30", sabIntFim: "14:30", sabSaida: "17:24",
         agenda: {}
       },
       {
         id: 3, nome: "Técnico 1", setor: "Técnico", regime: 42,
-        acordo42Confirmado: false, foraEscala: false, motivoFora: "", dataSaida: "", dataRetorno: "",
+        acordo42Confirmado: false, ausencias: [],
         entrada: "08:00", intInicio: "12:00", intFim: "14:00", saida: "18:24",
         sabEntrada: "08:00", sabIntInicio: "12:00", sabIntFim: "13:00", sabSaida: "17:24",
         agenda: {}
       },
       {
         id: 4, nome: "Técnico 2", setor: "Técnico", regime: 42,
-        acordo42Confirmado: false, foraEscala: false, motivoFora: "", dataSaida: "", dataRetorno: "",
+        acordo42Confirmado: false, ausencias: [],
         entrada: "08:00", intInicio: "12:00", intFim: "14:00", saida: "18:24",
         sabEntrada: "08:00", sabIntInicio: "12:00", sabIntFim: "13:00", sabSaida: "17:24",
         agenda: {}
@@ -445,7 +483,7 @@ function atualizarSaidaSugerida(prefixo, sufixo = "") {
   document.getElementById(`${prefixo}${sufixo}Saida`).value = minParaHHMM(ent + REGIME_MINUTOS_DIA[regime] + durInt);
 }
 
-// Distribui folgas de Seg–Sáb equilibradas por setor, respeitando feriados e dias ativos
+// Distribui folgas de Seg–Sáb equilibradas por setor, respeitando feriados e dias fora da escala
 function distribuirSemana(segundaISO, deslocamento = 0) {
   const diasSemana = obterDiasDaSemana(segundaISO);
   const feriadosIdx = [0, 1, 2, 3, 4, 5].filter((i) => isFeriado(diasSemana[i]));
@@ -736,6 +774,22 @@ function atualizarControlesVisao() {
   }
 }
 
+function renderizarCelulaDia(func, iso, isDomingoFixo) {
+  const ausencia = obterAusenciaNoDia(func, iso);
+  if (ausencia) {
+    return `<td class="cell-fora" title="${escaparHTML(formatarItemAusencia(ausencia))} (altere no nome do funcionário)">-</td>`;
+  }
+  const val = getStatusDia(func, iso);
+  if (isDomingoFixo && val !== "-") {
+    return `<td class="cell-locked" title="${formatarDataBR(iso)} — Domingo fixo (DSR)">F</td>`;
+  }
+  const clsStatus = val === "-" ? "status-FORA" : `status-${val}`;
+  const hint = val === "-"
+    ? `${formatarDataBR(iso)} — Fora da escala (clique para alternar)`
+    : `${formatarDataBR(iso)} — Clique para alternar T / F / FE / -`;
+  return `<td class="cell-status ${clsStatus}" data-id="${func.id}" data-iso="${iso}" title="${hint}">${val}</td>`;
+}
+
 function renderizar() {
   document.getElementById("dataInicio").value = estado.dataInicio || "";
   document.getElementById("tipoMensal").value = estado.tipoMensal || "mes";
@@ -839,17 +893,15 @@ function renderizar() {
         .join("");
 
       const tr = document.createElement("tr");
-      if (func.foraEscala && diasSemana.every((iso) => estaForaNoDia(func, iso))) {
+      if (diasSemana.every((iso) => estaForaNoDia(func, iso))) {
         tr.classList.add("row-fora");
       }
       const erroFolga = verificarPendenciaFolgas(func, "semanal", diasSemana, []);
       if (erroFolga) tr.classList.add("row-alerta-erro");
       const erroHtml = erroFolga ? `<span class="erro-tag">⚠ ${escaparHTML(erroFolga)}</span>` : "";
 
-      const foraTxtEsc = escaparHTML(textoForaEscala(func));
-      const foraHtml = func.foraEscala
-        ? `<span class="fora-tag">${foraTxtEsc}</span>`
-        : "";
+      const resAus = resumoAusencias(func);
+      const foraHtml = resAus ? `<span class="fora-tag">${escaparHTML(resAus)}</span>` : "";
       const nomeEsc = escaparHTML(func.nome);
       const setorEsc = escaparHTML(func.setor);
 
@@ -857,7 +909,7 @@ function renderizar() {
         <td class="left">${emEdicao ? `<select class="select-inline" data-edit="setor">${setorOptions}</select>` : setorEsc}</td>
         <td class="left">${emEdicao
           ? `<input type="text" class="input-inline" data-edit="nome" value="${nomeEsc}" />`
-          : `<button type="button" class="nome-link" data-modal-edit="${func.id}" title="Clique para editar funcionário, horários ou afastamento">${nomeEsc}</button>${foraHtml}${erroHtml}`
+          : `<button type="button" class="nome-link" data-modal-edit="${func.id}" title="Clique para editar funcionário, horários ou afastamentos">${nomeEsc}</button>${foraHtml}${erroHtml}`
         }</td>
         <td>${emEdicao ? `<select class="select-inline" data-edit="regime"><option value="42" ${func.regime === 42 ? "selected" : ""}>42h</option><option value="40" ${func.regime === 40 ? "selected" : ""}>40h</option></select>` : `${escaparHTML(func.regime)}h`}</td>
         <td class="horario-cell">${
@@ -881,14 +933,7 @@ function renderizar() {
             : `${escaparHTML(func.sabEntrada)}–${escaparHTML(func.sabSaida)}<br><small>Int: ${escaparHTML(func.sabIntInicio)}–${escaparHTML(func.sabIntFim)} (${minParaTexto(sab.intervaloMin)})</small>`
         }</td>
         <td>${minParaTexto(sem.trabalhadoMin)}<br><small>Sáb: ${minParaTexto(sab.trabalhadoMin)}</small></td>
-        ${diasSemana.map((iso, idx) => {
-          if (estaForaNoDia(func, iso)) {
-            return `<td class="cell-fora" title="${foraTxtEsc}">—</td>`;
-          }
-          const val = getStatusDia(func, iso);
-          if (idx === 6) return `<td class="cell-locked" title="Domingo fixo (DSR)">F</td>`;
-          return `<td class="cell-status status-${val}" data-id="${func.id}" data-iso="${iso}" title="${formatarDataBR(iso)} — Clique para alternar T / F / FE">${val}</td>`;
-        }).join("")}
+        ${diasSemana.map((iso, idx) => renderizarCelulaDia(func, iso, idx === 6)).join("")}
         <td><strong>${minParaTexto(totalMin)}</strong></td>
         <td>
           <div class="acoes-cell">
@@ -924,37 +969,28 @@ function renderizar() {
       const totalFolgas = diasPeriodo.filter((iso) => !estaForaNoDia(func, iso) && getStatusDia(func, iso) === "F").length;
 
       const tr = document.createElement("tr");
-      if (func.foraEscala && diasPeriodo.every((iso) => estaForaNoDia(func, iso))) {
+      if (diasPeriodo.every((iso) => estaForaNoDia(func, iso))) {
         tr.classList.add("row-fora");
       }
       const erroFolga = verificarPendenciaFolgas(func, "mensal", [], diasPeriodo);
       if (erroFolga) tr.classList.add("row-alerta-erro");
       const erroHtml = erroFolga ? `<span class="erro-tag">⚠ ${escaparHTML(erroFolga)}</span>` : "";
 
-      const foraTxtEsc = escaparHTML(textoForaEscala(func));
-      const foraHtml = func.foraEscala
-        ? `<span class="fora-tag">${foraTxtEsc}</span>`
-        : "";
+      const resAus = resumoAusencias(func);
+      const foraHtml = resAus ? `<span class="fora-tag">${escaparHTML(resAus)}</span>` : "";
       const nomeEsc = escaparHTML(func.nome);
       const setorEsc = escaparHTML(func.setor);
 
       tr.innerHTML = `
         <td class="left col-sticky">
-          <button type="button" class="nome-link" data-modal-edit="${func.id}" title="Clique para editar funcionário, Acordo/CCT ou afastamento">${nomeEsc}</button>${foraHtml}${erroHtml}
+          <button type="button" class="nome-link" data-modal-edit="${func.id}" title="Clique para editar funcionário, Acordo/CCT ou afastamentos">${nomeEsc}</button>${foraHtml}${erroHtml}
         </td>
         <td class="left">${setorEsc}</td>
         <td class="horario-compacto">
           Seg–Sex: ${escaparHTML(func.entrada)}–${escaparHTML(func.saida)} (${escaparHTML(func.intInicio)}–${escaparHTML(func.intFim)})<br>
           <small>Sáb: ${escaparHTML(func.sabEntrada)}–${escaparHTML(func.sabSaida)} (${escaparHTML(func.sabIntInicio)}–${escaparHTML(func.sabIntFim)})</small>
         </td>
-        ${diasPeriodo.map((iso) => {
-          if (estaForaNoDia(func, iso)) {
-            return `<td class="cell-fora" title="${foraTxtEsc}">—</td>`;
-          }
-          const val = getStatusDia(func, iso);
-          if (diaSemanaIndex(iso) === 6) return `<td class="cell-locked" title="${formatarDataBR(iso)} — Domingo fixo">F</td>`;
-          return `<td class="cell-status status-${val}" data-id="${func.id}" data-iso="${iso}" title="${formatarDataBR(iso)} — Clique para alternar T / F / FE">${val}</td>`;
-        }).join("")}
+        ${diasPeriodo.map((iso) => renderizarCelulaDia(func, iso, diaSemanaIndex(iso) === 6)).join("")}
         <td class="${erroFolga ? "badge-erro-num" : ""}"><strong>${totalFolgas}</strong></td>
         <td><strong>${minParaTexto(totalMin)}</strong></td>
       `;
@@ -1018,15 +1054,15 @@ function gerarFolhaA4() {
       : visiveis.map((f) => {
           const todoFora = diasSemana.every((iso) => estaForaNoDia(f, iso));
           const nomeEsc = escaparHTML(f.nome);
-          const foraEsc = escaparHTML(textoForaEscala(f));
+          const resAus = resumoAusencias(f);
           return `
             <tr${todoFora ? ' class="row-fora"' : ""}>
-              <td class="left"><strong>${nomeEsc}</strong>${f.foraEscala ? `<br><small style="color:#9a3412;">${foraEsc}</small>` : ""}</td>
+              <td class="left"><strong>${nomeEsc}</strong>${resAus ? `<br><small style="color:#9a3412;">${escaparHTML(resAus)}</small>` : ""}</td>
               <td>${escaparHTML(f.regime)}h</td>
               <td>${escaparHTML(f.entrada)}–${escaparHTML(f.saida)} (Int: ${escaparHTML(f.intInicio)}–${escaparHTML(f.intFim)})</td>
               <td>${escaparHTML(f.sabEntrada)}–${escaparHTML(f.sabSaida)} (Int: ${escaparHTML(f.sabIntInicio)}–${escaparHTML(f.sabIntFim)})</td>
               ${diasSemana.map((iso, i) => {
-                if (estaForaNoDia(f, iso)) return `<td class="cell-fora">—</td>`;
+                if (estaForaNoDia(f, iso)) return `<td class="cell-fora">-</td>`;
                 const val = getStatusDia(f, iso);
                 return i === 6 ? `<td class="col-dom">F</td>` : `<td class="status-${val}"><strong>${val}</strong></td>`;
               }).join("")}
@@ -1068,16 +1104,16 @@ function gerarFolhaA4() {
       : visiveis.map((f) => {
           const todoFora = diasPeriodo.every((iso) => estaForaNoDia(f, iso));
           const nomeEsc = escaparHTML(f.nome);
-          const foraEsc = escaparHTML(textoForaEscala(f));
+          const resAus = resumoAusencias(f);
           return `
             <tr${todoFora ? ' class="row-fora"' : ""}>
-              <td class="left"><strong>${nomeEsc}</strong>${f.foraEscala ? `<br><small style="color:#9a3412;">${foraEsc}</small>` : ""}</td>
+              <td class="left"><strong>${nomeEsc}</strong>${resAus ? `<br><small style="color:#9a3412;">${escaparHTML(resAus)}</small>` : ""}</td>
               <td class="horario-compacto-a4">
                 ${escaparHTML(f.entrada)}–${escaparHTML(f.saida)} (${escaparHTML(f.intInicio)}–${escaparHTML(f.intFim)})<br>
                 Sáb: ${escaparHTML(f.sabEntrada)}–${escaparHTML(f.sabSaida)} (${escaparHTML(f.sabIntInicio)}–${escaparHTML(f.sabIntFim)})
               </td>
               ${diasPeriodo.map((iso) => {
-                if (estaForaNoDia(f, iso)) return `<td class="cell-fora">—</td>`;
+                if (estaForaNoDia(f, iso)) return `<td class="cell-fora">-</td>`;
                 const val = getStatusDia(f, iso);
                 return diaSemanaIndex(iso) === 6
                   ? `<td class="col-dom">F</td>`
@@ -1121,7 +1157,7 @@ function gerarFolhaA4() {
       <span><span class="badge badge-T">T</span> Trabalho</span>
       <span><span class="badge badge-F">F</span> Folga Semanal (DSR)</span>
       <span><span class="badge badge-FE">FE</span> Feriado</span>
-      <span><span class="badge badge-FORA">—</span> Fora da escala</span>
+      <span><span class="badge badge-FORA">-</span> Fora da escala</span>
     </div>
 
     ${tabelaHtml}
@@ -1134,7 +1170,34 @@ function gerarFolhaA4() {
   `;
 }
 
-// Modal de edição rápida (visão mensal e semanal)
+// --- Modal de edição rápida (com múltiplos períodos fora da escala) ---
+function renderizarAusenciasModal() {
+  const wrap = document.getElementById("listaAusenciasModal");
+  wrap.innerHTML = "";
+  if (ausenciasTemp.length === 0) {
+    wrap.innerHTML = `<div class="ausencia-vazia">Nenhum período cadastrado para este funcionário.</div>`;
+    return;
+  }
+
+  ausenciasTemp.forEach((a, idx) => {
+    const item = document.createElement("div");
+    item.className = "ausencia-item";
+
+    const span = document.createElement("span");
+    span.textContent = formatarItemAusencia(a);
+
+    const btnDel = document.createElement("button");
+    btnDel.type = "button";
+    btnDel.className = "tag-btn tag-btn-del";
+    btnDel.title = "Remover este período";
+    btnDel.textContent = "×";
+    btnDel.dataset.delAusencia = String(idx);
+
+    item.append(span, btnDel);
+    wrap.appendChild(item);
+  });
+}
+
 function abrirModalEditar(id) {
   const func = estado.funcionarios.find((f) => f.id === id);
   if (!func) return;
@@ -1157,18 +1220,47 @@ function abrirModalEditar(id) {
   document.getElementById("editFuncSabSaida").value = func.sabSaida;
   document.getElementById("editFuncAcordo42").checked = Boolean(func.acordo42Confirmado);
 
-  const chkFora = document.getElementById("editFuncForaEscala");
-  chkFora.checked = Boolean(func.foraEscala);
-  document.getElementById("editFuncMotivoFora").value = func.motivoFora || "";
-  document.getElementById("editFuncDataSaida").value = func.dataSaida || "";
-  document.getElementById("editFuncDataRetorno").value = func.dataRetorno || "";
-  document.getElementById("wrapForaEscala").hidden = !chkFora.checked;
+  document.getElementById("novaAusenciaMotivo").value = "";
+  document.getElementById("novaAusenciaSaida").value = "";
+  document.getElementById("novaAusenciaRetorno").value = "";
+
+  ausenciasTemp = Array.isArray(func.ausencias)
+    ? func.ausencias.map((a) => ({ ...a }))
+    : [];
+  renderizarAusenciasModal();
 
   document.getElementById("modalEditarFunc").hidden = false;
 }
 
-document.getElementById("editFuncForaEscala").addEventListener("change", (e) => {
-  document.getElementById("wrapForaEscala").hidden = !e.target.checked;
+document.getElementById("btnAddAusencia").addEventListener("click", () => {
+  const motivo = document.getElementById("novaAusenciaMotivo").value.trim();
+  const dataSaida = document.getElementById("novaAusenciaSaida").value;
+  const dataRetorno = document.getElementById("novaAusenciaRetorno").value;
+
+  if (dataSaida && dataRetorno && dataRetorno <= dataSaida) {
+    alert("A data de retorno deve ser posterior à data de saída.");
+    return;
+  }
+
+  ausenciasTemp.push({
+    id: Date.now() + Math.floor(Math.random() * 1000),
+    motivo: motivo || "Fora da escala",
+    dataSaida,
+    dataRetorno,
+  });
+
+  document.getElementById("novaAusenciaMotivo").value = "";
+  document.getElementById("novaAusenciaSaida").value = "";
+  document.getElementById("novaAusenciaRetorno").value = "";
+  renderizarAusenciasModal();
+});
+
+document.getElementById("listaAusenciasModal").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-del-ausencia]");
+  if (!btn) return;
+  const idx = Number(btn.dataset.delAusencia);
+  ausenciasTemp.splice(idx, 1);
+  renderizarAusenciasModal();
 });
 
 document.getElementById("formModalEditar").addEventListener("submit", (e) => {
@@ -1191,11 +1283,7 @@ document.getElementById("formModalEditar").addEventListener("submit", (e) => {
   func.sabSaida = document.getElementById("editFuncSabSaida").value;
   func.acordo42Confirmado = document.getElementById("editFuncAcordo42").checked;
 
-  const fora = document.getElementById("editFuncForaEscala").checked;
-  func.foraEscala = fora;
-  func.motivoFora = fora ? document.getElementById("editFuncMotivoFora").value.trim() : "";
-  func.dataSaida = fora ? document.getElementById("editFuncDataSaida").value : "";
-  func.dataRetorno = fora ? document.getElementById("editFuncDataRetorno").value : "";
+  func.ausencias = ausenciasTemp.map((a) => ({ ...a }));
 
   document.getElementById("modalEditarFunc").hidden = true;
   salvarEstado();
@@ -1240,7 +1328,9 @@ document.getElementById("btnAddFeriado").addEventListener("click", () => {
     estado.feriados.push(iso);
     estado.feriados.sort();
     estado.funcionarios.forEach((f) => {
-      if (diaSemanaIndex(iso) !== 6) setStatusDia(f, iso, "FE");
+      if (diaSemanaIndex(iso) !== 6 && !estaForaNoDia(f, iso)) {
+        setStatusDia(f, iso, "FE");
+      }
     });
     salvarEstado();
     renderizar();
@@ -1254,7 +1344,9 @@ document.getElementById("listaFeriados").addEventListener("click", (e) => {
   const iso = btn.dataset.delFeriado;
   estado.feriados = estado.feriados.filter((d) => d !== iso);
   estado.funcionarios.forEach((f) => {
-    if (getStatusDia(f, iso) === "FE") setStatusDia(f, iso, "T");
+    if (!estaForaNoDia(f, iso) && getStatusDia(f, iso) === "FE") {
+      setStatusDia(f, iso, "T");
+    }
   });
   salvarEstado();
   renderizar();
@@ -1331,10 +1423,7 @@ document.getElementById("formSetor").addEventListener("submit", (e) => {
       setor: nome,
       regime,
       acordo42Confirmado: false,
-      foraEscala: false,
-      motivoFora: "",
-      dataSaida: "",
-      dataRetorno: "",
+      ausencias: [],
       entrada: document.getElementById("setorEntrada").value,
       intInicio: document.getElementById("setorIntInicio").value,
       intFim: document.getElementById("setorIntFim").value,
@@ -1364,10 +1453,7 @@ document.getElementById("formFunc").addEventListener("submit", (e) => {
     setor,
     regime,
     acordo42Confirmado: false,
-    foraEscala: false,
-    motivoFora: "",
-    dataSaida: "",
-    dataRetorno: "",
+    ausencias: [],
     entrada: document.getElementById("funcEntrada").value,
     intInicio: document.getElementById("funcIntInicio").value,
     intFim: document.getElementById("funcIntFim").value,
@@ -1396,10 +1482,16 @@ document.getElementById("tbodyEscala").addEventListener("click", (e) => {
     const id = Number(cell.dataset.id);
     const iso = cell.dataset.iso;
     const func = estado.funcionarios.find((f) => f.id === id);
-    if (!func || !iso || diaSemanaIndex(iso) === 6 || estaForaNoDia(func, iso)) return;
+    if (!func || !iso || obterAusenciaNoDia(func, iso)) return;
+
     const atual = getStatusDia(func, iso);
-    const ordem = ["T", "F", "FE"];
-    setStatusDia(func, iso, ordem[(ordem.indexOf(atual) + 1) % ordem.length]);
+    if (diaSemanaIndex(iso) === 6) {
+      // No domingo fixo, só alterna entre F e "-"
+      setStatusDia(func, iso, atual === "-" ? "F" : "-");
+    } else {
+      const ordem = ["T", "F", "FE", "-"];
+      setStatusDia(func, iso, ordem[(ordem.indexOf(atual) + 1) % ordem.length]);
+    }
     salvarEstado();
     renderizar();
     return;
@@ -1531,7 +1623,7 @@ document.addEventListener("keydown", (e) => {
 document.getElementById("btnExportar").addEventListener("click", () => {
   const listaISO = modoVisao === "mensal" ? obterDiasVisaoMensal() : obterDiasDaSemana(estado.dataInicio);
   const header = [
-    "Setor", "Funcionario", "Regime", "Fora_Escala", "Motivo", "Saida_Fora", "Retorno",
+    "Setor", "Funcionario", "Regime", "Ausencias",
     "SegSex_Entrada", "SegSex_IntInicio", "SegSex_IntFim", "SegSex_Saida",
     "Sab_Entrada", "Sab_IntInicio", "Sab_IntFim", "Sab_Saida",
     ...listaISO.map(formatarDiaMes),
@@ -1540,15 +1632,14 @@ document.getElementById("btnExportar").addEventListener("click", () => {
 
   const linhas = funcionariosVisiveis().map((f) => {
     const { totalMin } = calcularHorasPeriodo(f, listaISO);
+    const ausTxt = Array.isArray(f.ausencias)
+      ? f.ausencias.map(formatarItemAusencia).join(" | ")
+      : "";
     return [
-      f.setor, f.nome, `${f.regime}h`,
-      f.foraEscala ? "SIM" : "NAO",
-      f.motivoFora || "",
-      f.dataSaida ? formatarDataBR(f.dataSaida) : "",
-      f.dataRetorno ? formatarDataBR(f.dataRetorno) : "",
+      f.setor, f.nome, `${f.regime}h`, ausTxt,
       f.entrada, f.intInicio, f.intFim, f.saida,
       f.sabEntrada, f.sabIntInicio, f.sabIntFim, f.sabSaida,
-      ...listaISO.map((iso) => (estaForaNoDia(f, iso) ? "—" : getStatusDia(f, iso))),
+      ...listaISO.map((iso) => (estaForaNoDia(f, iso) ? "-" : getStatusDia(f, iso))),
       minParaTexto(totalMin),
     ].map(escaparCSV).join(";");
   });

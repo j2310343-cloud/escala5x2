@@ -186,7 +186,7 @@ body {
   color: var(--muted);
 }
 
-.field { flex: 1; min-width: 150px; }
+.field { flex: 1; min-width: 140px; }
 .field[hidden] { display: none; }
 .field-sm input[type="time"] { width: 104px; }
 
@@ -204,6 +204,41 @@ body {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 0.65rem 0.75rem;
+}
+
+.fora-box-title {
+  font-size: 0.83rem;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.ausencias-lista {
+  margin-top: 0.55rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  max-height: 150px;
+  overflow-y: auto;
+}
+
+.ausencia-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  color: #9a3412;
+  padding: 0.3rem 0.5rem;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.ausencia-vazia {
+  font-size: 0.76rem;
+  color: var(--muted);
+  font-style: italic;
 }
 
 .fora-tag {
@@ -232,7 +267,7 @@ input, select {
   color: var(--text);
 }
 
-input[type="text"] { flex: 2; min-width: 160px; }
+input[type="text"] { flex: 2; min-width: 150px; }
 input[type="number"] { width: 70px; }
 
 .btn {
@@ -402,15 +437,16 @@ td.horario-cell input[type="time"] { padding: 0.18rem 0.25rem; font-size: 0.74re
 td.cell-status { cursor: pointer; font-weight: 700; user-select: none; min-width: 30px; }
 td.cell-locked { cursor: not-allowed; background: var(--dom-bg); color: var(--ok-text); font-weight: 700; }
 td.cell-fora {
-  background: #f1f5f9 !important;
-  color: #94a3b8 !important;
-  font-weight: 600;
+  background: #f1f5f9;
+  color: #64748b;
+  font-weight: 700;
   cursor: not-allowed;
 }
 
 td.status-T { background: #f8fafc; color: #334155; }
 td.status-F { background: var(--ok-bg); color: var(--ok-text); }
 td.status-FE { background: var(--info-bg); color: var(--info-text); }
+td.status-FORA { background: #f1f5f9; color: #64748b; }
 
 /* Destaque visual de alerta nas linhas da tabela */
 tr.row-alerta-erro td {
@@ -435,6 +471,7 @@ tr.row-alerta-erro td.status-FE {
   background-color: #bae6fd !important;
 }
 
+tr.row-alerta-erro td.status-FORA,
 tr.row-alerta-erro td.cell-fora {
   background-color: #f1f5f9 !important;
 }
@@ -462,7 +499,7 @@ td.badge-erro-num {
 .badge-T { background: #e2e8f0; color: #334155; }
 .badge-F { background: var(--ok-bg); color: var(--ok-text); }
 .badge-FE { background: var(--info-bg); color: var(--info-text); }
-.badge-FORA { background: #f1f5f9; color: #64748b; }
+.badge-FORA { background: #e2e8f0; color: #475569; }
 
 .acoes-cell { display: flex; gap: 0.3rem; justify-content: center; }
 
@@ -505,7 +542,9 @@ td.badge-erro-num {
 }
 .modal-card {
   width: 100%;
-  max-width: 600px;
+  max-width: 650px;
+  max-height: 92vh;
+  overflow-y: auto;
   background: #fff;
   border-radius: 12px;
   padding: 1.25rem 1.4rem;
@@ -589,6 +628,7 @@ td.badge-erro-num {
 .a4-table th.col-dom,
 .a4-table td.col-dom { background: #dcfce7; color: #166534; font-weight: 700; }
 .a4-table th.col-feriado { background: #e0f2fe; color: #075985; }
+.a4-table td.cell-fora { background: #f1f5f9; color: #64748b; font-weight: 700; }
 
 .a4-table tr { page-break-inside: avoid; }
 

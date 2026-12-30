@@ -151,8 +151,9 @@
           De <strong>Seg a Sáb</strong>, clique em qualquer célula para alternar
           <span class="badge badge-T">T</span> /
           <span class="badge badge-F">F</span> /
-          <span class="badge badge-FE">FE</span>.
-          Em ambos os modos (semanal e mensal), clique no <strong>nome</strong> para editar horários, Acordo/CCT ou afastamento.
+          <span class="badge badge-FE">FE</span> /
+          <span class="badge badge-FORA">-</span>.
+          Clique no <strong>nome</strong> para editar horários, Acordo/CCT ou múltiplos períodos fora da escala.
         </p>
       </div>
     </section>
@@ -218,7 +219,7 @@
         <span><span class="badge badge-T">T</span> Trabalho</span>
         <span><span class="badge badge-F">F</span> Folga Semanal (DSR)</span>
         <span><span class="badge badge-FE">FE</span> Feriado</span>
-        <span><span class="badge badge-FORA">—</span> Fora da escala</span>
+        <span><span class="badge badge-FORA">-</span> Fora da escala</span>
       </div>
 
       <div class="table-wrap">
@@ -275,26 +276,27 @@
           <input type="checkbox" id="editFuncAcordo42" />
           <span>Acordo/CCT confirmado para 42h semanais</span>
         </label>
+
         <div class="fora-escala-box">
-          <label class="checkbox-inline">
-            <input type="checkbox" id="editFuncForaEscala" />
-            <span><strong>Funcionário fora da escala</strong> (afastamento, férias, demissão, licença)</span>
-          </label>
-          <div id="wrapForaEscala" class="form-row" style="margin-top: 0.55rem;" hidden>
+          <div class="fora-box-title">Períodos fora da escala (férias, atestado, licença, demissão)</div>
+          <div class="form-row" style="margin-top: 0.45rem;">
             <label class="field">
               <span>Motivo</span>
-              <input type="text" id="editFuncMotivoFora" placeholder="Ex.: Férias, Demissão, Licença" />
+              <input type="text" id="novaAusenciaMotivo" placeholder="Ex.: Férias, Atestado, Licença" />
             </label>
-            <label class="field" style="max-width: 175px;">
-              <span>Fora a partir de (opcional)</span>
-              <input type="date" id="editFuncDataSaida" />
+            <label class="field" style="max-width: 160px;">
+              <span>Fora a partir de (opc.)</span>
+              <input type="date" id="novaAusenciaSaida" />
             </label>
-            <label class="field" style="max-width: 175px;">
-              <span>Data de retorno (opcional)</span>
-              <input type="date" id="editFuncDataRetorno" />
+            <label class="field" style="max-width: 160px;">
+              <span>Retorno (opc.)</span>
+              <input type="date" id="novaAusenciaRetorno" />
             </label>
+            <button type="button" id="btnAddAusencia" class="btn btn-secondary btn-sm" style="height: 35px;">+ Adicionar</button>
           </div>
+          <div id="listaAusenciasModal" class="ausencias-lista"></div>
         </div>
+
         <div class="modal-actions">
           <button type="button" id="btnExcluirModal" class="btn btn-danger">Excluir</button>
           <div style="display:flex; gap:0.5rem;">
