@@ -16,6 +16,7 @@ const LEGACY_STORAGE_KEY = "escala_5x2_clt_v4";
 const DOC_REF = doc(db, "escalas", "semana-atual");
 const DIAS = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
 const DIAS_CURTOS = ["D", "S", "T", "Q", "Q", "S", "S"];
+const MAX_DIAS_PERIODO = 31;
 
 const REGIME_MINUTOS_DIA = {
   42: 504, // 8h24/dia * 5 = 42h
@@ -56,6 +57,9 @@ function criarEstadoVazio() {
   return {
     dataInicio: inicio,
     mesRef: inicio.slice(0, 7),
+    tipoMensal: "mes",
+    periodoInicio: inicio,
+    periodoFim: somarDias(inicio, 29),
     feriados: [],
     setores: [],
     funcionarios: [],
@@ -153,40 +157,6 @@ function textoForaEscala(func) {
   return `${motivo} (${partes})`;
 }
 
-// Verifica pendências de folgas (F) para destacar a linha em vermelho na tela
-function verificarPendenciaFolgas(func, modo, diasSemana, diasMes) {
-  if (modo === "semanal") {
-    const ativos = diasSemana.filter((iso) => !estaForaNoDia(func, iso));
-    if (ativos.length < 7) return null;
-    const folgas = diasSemana.filter((iso) => getStatusDia(func, iso) === "F").length;
-    if (folgas < 2) {
-      return `Falta ${2 - folgas} folga(s) na semana`;
-    }
-    return null;
-  }
-
-  // Modo mensal — regra da Portaria MTE nº 2.041/2026
-  const ativosMes = diasMes.filter((iso) => !estaForaNoDia(func, iso));
-  if (ativosMes.length < diasMes.length) return null;
-
-  const segundas = obterSegundasDoMes(estado.mesRef);
-  for (const segISO of segundas) {
-    const semISO = obterDiasDaSemana(segISO);
-    if (semISO.some((iso) => estaForaNoDia(func, iso))) continue;
-    const fCount = semISO.filter((iso) => getStatusDia(func, iso) === "F").length;
-    if (fCount < 2) {
-      return `Semana ${formatarDiaMes(segISO)} sem 2 folgas`;
-    }
-  }
-
-  const minMensal = Math.ceil((diasMes.length * 2) / 7);
-  const folgasMes = diasMes.filter((iso) => getStatusDia(func, iso) === "F").length;
-  if (folgasMes < minMensal) {
-    return `Apenas ${folgasMes}/${minMensal} folgas no mês`;
-  }
-  return null;
-}
-
 function diaSemanaIndex(iso) {
   const g = parseISO(iso).getDay();
   return g === 0 ? 6 : g - 1; // 0=Seg .. 5=Sáb, 6=Dom
@@ -206,8 +176,76 @@ function obterDiasDoMes(mesYYYYMM) {
   return lista;
 }
 
-function obterSegundasDoMes(mesYYYYMM) {
-  return obterDiasDoMes(mesYYYYMM).filter((iso) => diaSemanaIndex(iso) === 0);
+function obterDiasEntre(inicioISO, fimISO) {
+  if (!inicioISO || !fimISO) return obterDiasDoMes(estado.mesRef || obterMesAtual());
+  let ini = inicioISO;
+  let fim = fimISO;
+  if (fim < ini) fim = ini;
+
+  const lista = [];
+  let cursor = ini;
+  while (cursor <= fim && lista.length < MAX_DIAS_PERIODO) {
+    lista.push(cursor);
+    cursor = somarDias(cursor, 1);
+  }
+  return lista;
+}
+
+function obterDiasVisaoMensal() {
+  if (estado.tipoMensal === "periodo") {
+    return obterDiasEntre(estado.periodoInicio, estado.periodoFim);
+  }
+  return obterDiasDoMes(estado.mesRef);
+}
+
+function rotuloPeriodoMensal(listaISO = obterDiasVisaoMensal()) {
+  if (estado.tipoMensal === "periodo" && listaISO.length > 0) {
+    return `${formatarDataBR(listaISO[0])} a ${formatarDataBR(listaISO[listaISO.length - 1])} (${listaISO.length}d)`;
+  }
+  const [ano, mes] = (estado.mesRef || obterMesAtual()).split("-");
+  return `${mes}/${ano}`;
+}
+
+function obterSegundasDaLista(listaISO) {
+  return listaISO.filter((iso) => diaSemanaIndex(iso) === 0);
+}
+
+// Verifica pendências de folgas (F) para destacar a linha em vermelho na tela
+function verificarPendenciaFolgas(func, modo, diasSemana, diasPeriodo) {
+  if (modo === "semanal") {
+    const ativos = diasSemana.filter((iso) => !estaForaNoDia(func, iso));
+    if (ativos.length < 7) return null;
+    const folgas = diasSemana.filter((iso) => getStatusDia(func, iso) === "F").length;
+    if (folgas < 2) {
+      return `Falta ${2 - folgas} folga(s) na semana`;
+    }
+    return null;
+  }
+
+  // Modo mensal / por período — regra da Portaria MTE nº 2.041/2026
+  const ativosPeriodo = diasPeriodo.filter((iso) => !estaForaNoDia(func, iso));
+  if (ativosPeriodo.length < diasPeriodo.length) return null;
+
+  const primeiroDia = diasPeriodo[0];
+  const ultimoDia = diasPeriodo[diasPeriodo.length - 1];
+  const segundas = obterSegundasDaLista(diasPeriodo);
+  for (const segISO of segundas) {
+    const semISO = obterDiasDaSemana(segISO);
+    if (semISO[6] > ultimoDia || semISO[0] < primeiroDia) continue;
+    if (semISO.some((iso) => estaForaNoDia(func, iso))) continue;
+    const fCount = semISO.filter((iso) => getStatusDia(func, iso) === "F").length;
+    if (fCount < 2) {
+      return `Semana ${formatarDiaMes(segISO)} sem 2 folgas`;
+    }
+  }
+
+  const minPeriodo = Math.ceil((diasPeriodo.length * 2) / 7);
+  const folgasPeriodo = diasPeriodo.filter((iso) => getStatusDia(func, iso) === "F").length;
+  if (folgasPeriodo < minPeriodo) {
+    const escopo = estado.tipoMensal === "periodo" ? "no período" : "no mês";
+    return `Apenas ${folgasPeriodo}/${minPeriodo} folgas ${escopo}`;
+  }
+  return null;
 }
 
 function isFeriado(iso) {
@@ -248,6 +286,13 @@ function funcionariosVisiveis() {
 function migrarFormatoSeNecessario(dados) {
   const dataInicio = dados.dataInicio || obterProximaSegunda();
   const mesRef = dados.mesRef || dataInicio.slice(0, 7) || obterMesAtual();
+  const tipoMensal = dados.tipoMensal === "periodo" ? "periodo" : "mes";
+  const periodoInicio = dados.periodoInicio || `${mesRef}-01`;
+  const periodoFimPadrao = somarDias(periodoInicio, 29);
+  const periodoFimBruto = dados.periodoFim || periodoFimPadrao;
+  const listaCheck = obterDiasEntre(periodoInicio, periodoFimBruto);
+  const periodoFim = listaCheck[listaCheck.length - 1] || periodoInicio;
+
   const funcs = Array.isArray(dados.funcionarios) ? dados.funcionarios : [];
 
   funcs.forEach((f) => {
@@ -271,6 +316,9 @@ function migrarFormatoSeNecessario(dados) {
   return {
     dataInicio,
     mesRef,
+    tipoMensal,
+    periodoInicio,
+    periodoFim,
     feriados,
     setores: Array.isArray(dados.setores) ? dados.setores : [],
     funcionarios: funcs,
@@ -289,6 +337,9 @@ function carregarEstadoLocal() {
   return migrarFormatoSeNecessario({
     dataInicio: inicio,
     mesRef: inicio.slice(0, 7),
+    tipoMensal: "mes",
+    periodoInicio: inicio,
+    periodoFim: somarDias(inicio, 29),
     feriados: [],
     setores: ["Atendimento", "Técnico"],
     funcionarios: [
@@ -435,19 +486,21 @@ function distribuirSemana(segundaISO, deslocamento = 0) {
 
 function acaoDistribuirFolgas() {
   if (modoVisao === "mensal") {
-    const diasMes = obterDiasDoMes(estado.mesRef);
-    const primeiraData = parseISO(diasMes[0]);
-    const offset = primeiraData.getDay() === 0 ? -6 : 1 - primeiraData.getDay();
-    primeiraData.setDate(primeiraData.getDate() + offset);
+    const diasPeriodo = obterDiasVisaoMensal();
+    if (diasPeriodo.length > 0) {
+      const primeiraData = parseISO(diasPeriodo[0]);
+      const offset = primeiraData.getDay() === 0 ? -6 : 1 - primeiraData.getDay();
+      primeiraData.setDate(primeiraData.getDate() + offset);
 
-    let cursor = toISO(primeiraData);
-    const ultimoISO = diasMes[diasMes.length - 1];
-    let semanaIdx = 0;
+      let cursor = toISO(primeiraData);
+      const ultimoISO = diasPeriodo[diasPeriodo.length - 1];
+      let semanaIdx = 0;
 
-    while (cursor <= ultimoISO) {
-      distribuirSemana(cursor, semanaIdx);
-      cursor = somarDias(cursor, 7);
-      semanaIdx++;
+      while (cursor <= ultimoISO) {
+        distribuirSemana(cursor, semanaIdx);
+        cursor = somarDias(cursor, 7);
+        semanaIdx++;
+      }
     }
   } else {
     distribuirSemana(estado.dataInicio, 0);
@@ -460,8 +513,8 @@ function acaoDistribuirFolgas() {
 function auditarEscala() {
   const alertas = [];
   const diasSemana = obterDiasDaSemana(estado.dataInicio);
-  const diasMes = obterDiasDoMes(estado.mesRef);
-  const listaPeriodo = modoVisao === "mensal" ? diasMes : diasSemana;
+  const diasPeriodo = obterDiasVisaoMensal();
+  const listaPeriodo = modoVisao === "mensal" ? diasPeriodo : diasSemana;
 
   estado.funcionarios.forEach((func) => {
     const diasAtivosNoPeriodo = listaPeriodo.filter((iso) => !estaForaNoDia(func, iso));
@@ -501,37 +554,42 @@ function auditarEscala() {
         });
       }
     } else if (!foraEmParteDoPeriodo) {
-      const segundas = obterSegundasDoMes(estado.mesRef);
+      const primeiroDia = diasPeriodo[0];
+      const ultimoDia = diasPeriodo[diasPeriodo.length - 1];
+      const segundas = obterSegundasDaLista(diasPeriodo);
       segundas.forEach((segISO) => {
         const semISO = obterDiasDaSemana(segISO);
+        if (semISO[6] > ultimoDia || semISO[0] < primeiroDia) return;
         if (semISO.some((iso) => estaForaNoDia(func, iso))) return;
         const fCount = semISO.filter((iso) => getStatusDia(func, iso) === "F").length;
         if (fCount < 2) {
           alertas.push({
             tipo: "erro",
             titulo: `${func.nome} (${func.setor}): Semana de ${formatarDiaMes(segISO)} com ${fCount} folga(s)`,
-            texto: `Aloque mais 1 folga rotativa entre segunda e sábado nessa semana (ou clique em "Gerar Rodízio Mensal").`,
+            texto: `Aloque mais 1 folga rotativa entre segunda e sábado nessa semana (ou clique em "Gerar Rodízio").`,
             baseLegal: "EC nº 141/2026, arts. 1º e 2º (CF/88, art. 7º, XV) • CLT, art. 67",
           });
         }
       });
 
-      const minMensal = Math.ceil((diasMes.length * 2) / 7);
-      const folgasMes = diasMes.filter((iso) => getStatusDia(func, iso) === "F").length;
-      const feriadosMes = diasMes.filter((iso) => getStatusDia(func, iso) === "FE").length;
+      const minPeriodo = Math.ceil((diasPeriodo.length * 2) / 7);
+      const maxTipico = Math.ceil((diasPeriodo.length * 2) / 7) + 2;
+      const folgasPeriodo = diasPeriodo.filter((iso) => getStatusDia(func, iso) === "F").length;
+      const feriadosPeriodo = diasPeriodo.filter((iso) => getStatusDia(func, iso) === "FE").length;
+      const escopoTxt = estado.tipoMensal === "periodo" ? "no período" : "no mês";
 
-      if (folgasMes < minMensal) {
+      if (folgasPeriodo < minPeriodo) {
         alertas.push({
           tipo: "erro",
-          titulo: `${func.nome} (${func.setor}): Apenas ${folgasMes} folga(s) no mês (${estado.mesRef})`,
-          texto: `Para um mês de ${diasMes.length} dias na escala 5x2, o mínimo calculado é de ${minMensal} folgas (F), sem contar feriados (${feriadosMes} FE).`,
+          titulo: `${func.nome} (${func.setor}): Apenas ${folgasPeriodo} folga(s) ${escopoTxt} (${rotuloPeriodoMensal(diasPeriodo)})`,
+          texto: `Para um intervalo de ${diasPeriodo.length} dia(s) na escala 5x2, o mínimo calculado é de ${minPeriodo} folgas (F), sem contar feriados (${feriadosPeriodo} FE).`,
           baseLegal: "Portaria MTE nº 2.041/2026, art. 4º, §§ 3º e 4º • EC nº 141/2026",
         });
-      } else if (folgasMes > 10) {
+      } else if (folgasPeriodo > maxTipico) {
         alertas.push({
           tipo: "aviso",
-          titulo: `${func.nome} (${func.setor}): ${folgasMes} folgas no mês (${estado.mesRef})`,
-          texto: `Acima da faixa típica de 8 a 10 folgas. Confirme se há compensação, férias ou banco de horas.`,
+          titulo: `${func.nome} (${func.setor}): ${folgasPeriodo} folgas ${escopoTxt} (${rotuloPeriodoMensal(diasPeriodo)})`,
+          texto: `Acima da faixa esperada para ${diasPeriodo.length} dia(s). Confirme se há compensação, férias ou banco de horas.`,
           baseLegal: "CLT, art. 59, §§ 2º e 5º (compensação / banco de horas)",
         });
       }
@@ -632,7 +690,7 @@ function auditarEscala() {
       alertas.push({
         tipo: "erro",
         titulo: `Setor "${setor}": Equipe inteira de folga em ${diasDescobertos.map(formatarDiaMes).join(", ")}`,
-        texto: `O setor ficará descoberto neste(s) dia(s) útil(is). Clique em "${modoVisao === "mensal" ? "Gerar Rodízio Mensal" : "Distribuir Folgas (Seg–Sáb)"}".`,
+        texto: `O setor ficará descoberto neste(s) dia(s) útil(is). Clique em "${modoVisao === "mensal" ? "Gerar Rodízio" : "Distribuir Folgas (Seg–Sáb)"}".`,
         baseLegal: "Regra operacional interna (continuidade do atendimento)",
       });
     }
@@ -652,21 +710,38 @@ function auditarEscala() {
 
 function atualizarControlesVisao() {
   const isMensal = modoVisao === "mensal";
+  const isPeriodo = isMensal && estado.tipoMensal === "periodo";
+
   document.getElementById("btnViewSemanal").classList.toggle("active", !isMensal);
   document.getElementById("btnViewMensal").classList.toggle("active", isMensal);
   document.getElementById("wrapDataInicio").hidden = isMensal;
-  document.getElementById("wrapMesRef").hidden = !isMensal;
+  document.getElementById("wrapTipoMensal").hidden = !isMensal;
+  document.getElementById("wrapMesRef").hidden = !isMensal || isPeriodo;
+  document.getElementById("wrapPeriodoIni").hidden = !isPeriodo;
+  document.getElementById("wrapPeriodoFim").hidden = !isPeriodo;
+
   document.getElementById("btnGerar").textContent = isMensal
-    ? "Gerar Rodízio Mensal"
+    ? (isPeriodo ? "Gerar Rodízio do Período" : "Gerar Rodízio Mensal")
     : "Distribuir Folgas (Seg–Sáb)";
-  document.getElementById("tituloQuadro").textContent = isMensal
-    ? `Quadro da Escala 5x2 — Mensal (${estado.mesRef})`
-    : `Quadro da Escala 5x2 — Semanal (${formatarDataBR(estado.dataInicio)})`;
+
+  if (!isMensal) {
+    document.getElementById("tituloQuadro").textContent =
+      `Quadro da Escala 5x2 — Semanal (${formatarDataBR(estado.dataInicio)})`;
+  } else if (isPeriodo) {
+    document.getElementById("tituloQuadro").textContent =
+      `Quadro da Escala 5x2 — Período (${rotuloPeriodoMensal()})`;
+  } else {
+    document.getElementById("tituloQuadro").textContent =
+      `Quadro da Escala 5x2 — Mensal (${rotuloPeriodoMensal()})`;
+  }
 }
 
 function renderizar() {
   document.getElementById("dataInicio").value = estado.dataInicio || "";
+  document.getElementById("tipoMensal").value = estado.tipoMensal || "mes";
   document.getElementById("mesRef").value = estado.mesRef || obterMesAtual();
+  document.getElementById("periodoInicio").value = estado.periodoInicio || "";
+  document.getElementById("periodoFim").value = estado.periodoFim || "";
   atualizarControlesVisao();
 
   const setoresOrdenados = ordenarSetores(estado.setores);
@@ -825,32 +900,34 @@ function renderizar() {
       tbody.appendChild(tr);
     });
   } else {
-    const diasMes = obterDiasDoMes(estado.mesRef);
+    const diasPeriodo = obterDiasVisaoMensal();
+    const labelHoras = estado.tipoMensal === "periodo" ? "Horas Per." : "Horas Mês";
+
     thead.innerHTML = `
       <tr>
         <th class="col-sticky">Funcionário</th>
         <th>Setor</th>
         <th>Horário (Seg–Sex / Sáb)</th>
-        ${diasMes.map((iso) => {
+        ${diasPeriodo.map((iso) => {
           const dt = parseISO(iso);
           const isDom = dt.getDay() === 0;
           const cls = isDom ? "col-dom" : (isFeriado(iso) ? "col-feriado" : "");
-          return `<th class="col-dia-mes ${cls}">${String(dt.getDate()).padStart(2, "0")}<br>${DIAS_CURTOS[dt.getDay()]}</th>`;
+          return `<th class="col-dia-mes ${cls}" title="${formatarDataBR(iso)}">${String(dt.getDate()).padStart(2, "0")}<br>${DIAS_CURTOS[dt.getDay()]}</th>`;
         }).join("")}
         <th>Folgas</th>
-        <th>Horas Mês</th>
+        <th>${labelHoras}</th>
       </tr>
     `;
 
     visiveis.forEach((func) => {
-      const { totalMin } = calcularHorasPeriodo(func, diasMes);
-      const totalFolgas = diasMes.filter((iso) => !estaForaNoDia(func, iso) && getStatusDia(func, iso) === "F").length;
+      const { totalMin } = calcularHorasPeriodo(func, diasPeriodo);
+      const totalFolgas = diasPeriodo.filter((iso) => !estaForaNoDia(func, iso) && getStatusDia(func, iso) === "F").length;
 
       const tr = document.createElement("tr");
-      if (func.foraEscala && diasMes.every((iso) => estaForaNoDia(func, iso))) {
+      if (func.foraEscala && diasPeriodo.every((iso) => estaForaNoDia(func, iso))) {
         tr.classList.add("row-fora");
       }
-      const erroFolga = verificarPendenciaFolgas(func, "mensal", [], diasMes);
+      const erroFolga = verificarPendenciaFolgas(func, "mensal", [], diasPeriodo);
       if (erroFolga) tr.classList.add("row-alerta-erro");
       const erroHtml = erroFolga ? `<span class="erro-tag">⚠ ${escaparHTML(erroFolga)}</span>` : "";
 
@@ -870,7 +947,7 @@ function renderizar() {
           Seg–Sex: ${escaparHTML(func.entrada)}–${escaparHTML(func.saida)} (${escaparHTML(func.intInicio)}–${escaparHTML(func.intFim)})<br>
           <small>Sáb: ${escaparHTML(func.sabEntrada)}–${escaparHTML(func.sabSaida)} (${escaparHTML(func.sabIntInicio)}–${escaparHTML(func.sabIntFim)})</small>
         </td>
-        ${diasMes.map((iso) => {
+        ${diasPeriodo.map((iso) => {
           if (estaForaNoDia(func, iso)) {
             return `<td class="cell-fora" title="${foraTxtEsc}">—</td>`;
           }
@@ -916,7 +993,7 @@ function renderizar() {
   });
 }
 
-// Folha A4 (Paisagem) — limpa, sem coluna/linha de setor, sem Folgas, sem Horas e sem destaque vermelho
+// Folha A4 (Paisagem) — limpa, sem coluna/linha de setor, sem Folgas, sem Horas e limitada a 31 dias
 function gerarFolhaA4() {
   const folha = document.getElementById("folhaA4");
   const hojeBR = new Date().toLocaleDateString("pt-BR");
@@ -925,6 +1002,7 @@ function gerarFolhaA4() {
 
   let tabelaHtml = "";
   let periodoTxt = "";
+  let subtituloModo = "Semanal";
 
   if (modoVisao === "semanal") {
     const diasSemana = obterDiasDaSemana(estado.dataInicio);
@@ -971,12 +1049,14 @@ function gerarFolhaA4() {
       </table>
     `;
   } else {
-    const diasMes = obterDiasDoMes(estado.mesRef);
-    const [ano, mes] = estado.mesRef.split("-");
-    periodoTxt = `Mês ${escaparHTML(mes)}/${escaparHTML(ano)}`;
-    const totalCols = diasMes.length + 2;
+    const diasPeriodo = obterDiasVisaoMensal().slice(0, MAX_DIAS_PERIODO);
+    subtituloModo = estado.tipoMensal === "periodo" ? "Por Período" : "Mensal";
+    periodoTxt = estado.tipoMensal === "periodo"
+      ? `${escaparHTML(rotuloPeriodoMensal(diasPeriodo))}`
+      : `Mês ${escaparHTML(rotuloPeriodoMensal(diasPeriodo))}`;
+    const totalCols = diasPeriodo.length + 2;
 
-    const cabDias = diasMes.map((iso) => {
+    const cabDias = diasPeriodo.map((iso) => {
       const dt = parseISO(iso);
       const isDom = dt.getDay() === 0;
       const cls = isDom ? "col-dom" : (isFeriado(iso) ? "col-feriado" : "");
@@ -986,7 +1066,7 @@ function gerarFolhaA4() {
     const bodyRows = visiveis.length === 0
       ? `<tr><td colspan="${totalCols}">Nenhum funcionário cadastrado.</td></tr>`
       : visiveis.map((f) => {
-          const todoFora = diasMes.every((iso) => estaForaNoDia(f, iso));
+          const todoFora = diasPeriodo.every((iso) => estaForaNoDia(f, iso));
           const nomeEsc = escaparHTML(f.nome);
           const foraEsc = escaparHTML(textoForaEscala(f));
           return `
@@ -996,7 +1076,7 @@ function gerarFolhaA4() {
                 ${escaparHTML(f.entrada)}–${escaparHTML(f.saida)} (${escaparHTML(f.intInicio)}–${escaparHTML(f.intFim)})<br>
                 Sáb: ${escaparHTML(f.sabEntrada)}–${escaparHTML(f.sabSaida)} (${escaparHTML(f.sabIntInicio)}–${escaparHTML(f.sabIntFim)})
               </td>
-              ${diasMes.map((iso) => {
+              ${diasPeriodo.map((iso) => {
                 if (estaForaNoDia(f, iso)) return `<td class="cell-fora">—</td>`;
                 const val = getStatusDia(f, iso);
                 return diaSemanaIndex(iso) === 6
@@ -1028,7 +1108,7 @@ function gerarFolhaA4() {
   folha.innerHTML = `
     <div class="a4-header">
       <div>
-        <h2>Escala de Trabalho 5x2 — ${modoVisao === "mensal" ? "Mensal" : "Semanal"} (Domingo Fixo)</h2>
+        <h2>Escala de Trabalho 5x2 — ${subtituloModo} (Domingo Fixo)</h2>
         <p>${subFiltro} • ${visiveis.length} funcionário(s)</p>
       </div>
       <div class="a4-meta">
@@ -1377,11 +1457,21 @@ document.getElementById("painelAlertas").addEventListener("click", (e) => {
   renderizar();
 });
 
-// Período
+// Período (semanal, mês fechado ou intervalo até 31 dias)
 document.getElementById("dataInicio").addEventListener("change", (e) => {
   if (!e.target.value) return;
   estado.dataInicio = e.target.value;
   estado.mesRef = e.target.value.slice(0, 7);
+  salvarEstado();
+  renderizar();
+});
+
+document.getElementById("tipoMensal").addEventListener("change", (e) => {
+  estado.tipoMensal = e.target.value === "periodo" ? "periodo" : "mes";
+  if (estado.tipoMensal === "periodo" && (!estado.periodoInicio || !estado.periodoFim)) {
+    estado.periodoInicio = `${estado.mesRef}-01`;
+    estado.periodoFim = somarDias(estado.periodoInicio, 29);
+  }
   salvarEstado();
   renderizar();
 });
@@ -1391,6 +1481,31 @@ document.getElementById("mesRef").addEventListener("change", (e) => {
   estado.mesRef = e.target.value;
   salvarEstado();
   renderizar();
+});
+
+function aplicarPeriodoValidado(ini, fim) {
+  if (!ini) return;
+  let dataFim = fim || ini;
+  if (dataFim < ini) dataFim = ini;
+
+  const maxFim = somarDias(ini, MAX_DIAS_PERIODO - 1);
+  if (dataFim > maxFim) {
+    alert(`O período máximo permitido para caber na impressão A4 é de ${MAX_DIAS_PERIODO} dias. A data final foi ajustada automaticamente.`);
+    dataFim = maxFim;
+  }
+
+  estado.periodoInicio = ini;
+  estado.periodoFim = dataFim;
+  salvarEstado();
+  renderizar();
+}
+
+document.getElementById("periodoInicio").addEventListener("change", (e) => {
+  aplicarPeriodoValidado(e.target.value, estado.periodoFim);
+});
+
+document.getElementById("periodoFim").addEventListener("change", (e) => {
+  aplicarPeriodoValidado(estado.periodoInicio, e.target.value);
 });
 
 // Ações do topo
@@ -1414,7 +1529,7 @@ document.addEventListener("keydown", (e) => {
 
 // Exportar CSV (com proteção contra CSV Injection)
 document.getElementById("btnExportar").addEventListener("click", () => {
-  const listaISO = modoVisao === "mensal" ? obterDiasDoMes(estado.mesRef) : obterDiasDaSemana(estado.dataInicio);
+  const listaISO = modoVisao === "mensal" ? obterDiasVisaoMensal() : obterDiasDaSemana(estado.dataInicio);
   const header = [
     "Setor", "Funcionario", "Regime", "Fora_Escala", "Motivo", "Saida_Fora", "Retorno",
     "SegSex_Entrada", "SegSex_IntInicio", "SegSex_IntFim", "SegSex_Saida",
@@ -1438,7 +1553,9 @@ document.getElementById("btnExportar").addEventListener("click", () => {
     ].map(escaparCSV).join(";");
   });
 
-  const sufixo = modoVisao === "mensal" ? estado.mesRef : estado.dataInicio;
+  const sufixo = modoVisao === "mensal"
+    ? (estado.tipoMensal === "periodo" ? `${estado.periodoInicio}_a_${estado.periodoFim}` : estado.mesRef)
+    : estado.dataInicio;
   const blob = new Blob([[header, ...linhas].join("\n")], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");

@@ -109,9 +109,24 @@
             <span>Início da Semana (Segunda)</span>
             <input type="date" id="dataInicio" />
           </label>
+          <label class="field" id="wrapTipoMensal" hidden style="max-width: 165px;">
+            <span>Modo Mensal</span>
+            <select id="tipoMensal">
+              <option value="mes">Mês fechado</option>
+              <option value="periodo">Por período (máx. 31d)</option>
+            </select>
+          </label>
           <label class="field" id="wrapMesRef" hidden>
             <span>Mês de Referência</span>
             <input type="month" id="mesRef" />
+          </label>
+          <label class="field" id="wrapPeriodoIni" hidden>
+            <span>Data Inicial</span>
+            <input type="date" id="periodoInicio" />
+          </label>
+          <label class="field" id="wrapPeriodoFim" hidden>
+            <span>Data Final (máx. 31 dias)</span>
+            <input type="date" id="periodoFim" />
           </label>
           <label class="field">
             <span>Filtrar Setor (Tela e A4)</span>
