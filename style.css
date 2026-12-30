@@ -305,7 +305,11 @@ input[type="number"] { width: 70px; }
 
 .resumo { font-size: 0.85rem; color: var(--muted); font-weight: 600; }
 
-.table-wrap { overflow-x: auto; position: relative; }
+.table-wrap {
+  overflow: auto;
+  max-height: 70vh;
+  position: relative;
+}
 
 table {
   width: 100%;
@@ -330,6 +334,14 @@ th.col-dom { background: var(--dom-bg); color: var(--ok-text); }
 th.col-feriado { background: var(--info-bg); color: var(--info-text); }
 th.col-dia-mes { min-width: 28px; font-size: 0.72rem; padding: 0.3rem 0.2rem; }
 
+/* Cabeçalho fixo no topo ao rolar para baixo */
+#tabelaEscala thead th {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  box-shadow: 0 2px 3px rgba(15, 23, 42, 0.06);
+}
+
 /* Coluna fixa (sticky) no scroll horizontal da visão mensal */
 .col-sticky {
   position: sticky;
@@ -338,7 +350,14 @@ th.col-dia-mes { min-width: 28px; font-size: 0.72rem; padding: 0.3rem 0.2rem; }
   background: #fff;
   box-shadow: 2px 0 4px rgba(15, 23, 42, 0.06);
 }
-th.col-sticky { z-index: 3; background: #f8fafc; }
+
+/* Canto superior esquerdo (Funcionário) fixo nos dois eixos */
+#tabelaEscala thead th.col-sticky {
+  z-index: 5;
+  left: 0;
+  top: 0;
+  background: #f8fafc;
+}
 
 .nome-link {
   background: none;
