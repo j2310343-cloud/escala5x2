@@ -172,10 +172,15 @@ function formatarItemAusencia(a) {
 }
 
 function resumoAusencias(func) {
+  const hojeISO = toISO(new Date());
   const lista = Array.isArray(func.ausencias) ? func.ausencias : [];
-  if (lista.length === 0) return "";
-  if (lista.length === 1) return formatarItemAusencia(lista[0]);
-  return `${lista.length} períodos fora • ${formatarItemAusencia(lista[0])}...`;
+
+  // Exibe a observação apenas para períodos sem retorno ou com retorno futuro
+  const ativas = lista.filter((a) => !a.dataRetorno || a.dataRetorno > hojeISO);
+
+  if (ativas.length === 0) return "";
+  if (ativas.length === 1) return formatarItemAusencia(ativas[0]);
+  return `${ativas.length} períodos fora • ${formatarItemAusencia(ativas[0])}...`;
 }
 
 function diaSemanaIndex(iso) {
