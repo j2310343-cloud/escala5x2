@@ -10,6 +10,11 @@ import {
   signOut,
   onAuthStateChanged
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import {
+  obterPapelUsuario,
+  iniciarPainelUsuarios,
+  pararPainelUsuarios
+} from "./usuarios.js";
 
 const STORAGE_KEY = "escala_5x2_clt_v5";
 const LEGACY_STORAGE_KEY = "escala_5x2_clt_v4";
@@ -23,8 +28,9 @@ const REGIME_MINUTOS_DIA = {
   40: 480, // 8h00/dia * 5 = 40h
 };
 
+let modoSomenteLeitura = false;
 let editandoId = null;
-let ausenciasTemp = []; // buffer de edição dentro do modal
+let ausenciasTemp = [];
 let modoVisao = "semanal"; // "semanal" | "mensal"
 let filtroSetor = "TODOS";
 let carregadoDaNuvem = false;
@@ -51,6 +57,16 @@ function escaparCSV(valor) {
     texto = `"${texto.replace(/"/g, '""')}"`;
   }
   return texto;
+}
+
+function aplicarModoLeituraUI() {
+  document.body.classList.toggle("somente-leitura", modoSomenteLeitura);
+  const badge = document.getElementById("badgeSomenteLeitura");
+  if (badge) badge.hidden = !modoSomenteLeitura;
+
+  document.querySelectorAll("[data-admin-only]").forEach((el) => {
+    el.hidden = modoSomenteLeitura;
+  });
 }
 
 function criarEstadoVazio() {
@@ -332,7 +348,6 @@ function migrarFormatoSeNecessario(dados) {
     if (!f.agenda) f.agenda = {};
     if (typeof f.acordo42Confirmado !== "boolean") f.acordo42Confirmado = false;
 
-    // Migração automática dos campos antigos únicos para a lista ausencias[]
     if (!Array.isArray(f.ausencias)) {
       f.ausencias = [];
       if (f.foraEscala) {
@@ -420,6 +435,10 @@ function carregarEstadoLocal() {
 }
 
 async function salvarEstado() {
+  if (modoSomenteLeitura) {
+    atualizarStatusNuvem("Modo somente leitura", "");
+    return;
+  }
   localStorage.setItem(STORAGE_KEY, JSON.stringify(estado));
   try {
     atualizarStatusNuvem("Salvando na nuvem...");
@@ -528,6 +547,7 @@ function distribuirSemana(segundaISO, deslocamento = 0) {
 }
 
 function acaoDistribuirFolgas() {
+  if (modoSomenteLeitura) return;
   if (modoVisao === "mensal") {
     const diasPeriodo = obterDiasVisaoMensal();
     if (diasPeriodo.length > 0) {
@@ -789,13 +809,16 @@ function renderizarCelulaDia(func, iso, isDomingoFixo) {
     return `<td class="cell-locked" title="${formatarDataBR(iso)} — Domingo fixo (DSR)">F</td>`;
   }
   const clsStatus = val === "-" ? "status-FORA" : `status-${val}`;
-  const hint = val === "-"
-    ? `${formatarDataBR(iso)} — Fora da escala (clique para alternar)`
-    : `${formatarDataBR(iso)} — Clique para alternar T / F / FE / -`;
+  const hint = modoSomenteLeitura
+    ? `${formatarDataBR(iso)} — ${val} (somente leitura)`
+    : (val === "-"
+      ? `${formatarDataBR(iso)} — Fora da escala (clique para alternar)`
+      : `${formatarDataBR(iso)} — Clique para alternar T / F / FE / -`);
   return `<td class="cell-status ${clsStatus}" data-id="${func.id}" data-iso="${iso}" title="${hint}">${val}</td>`;
 }
 
 function renderizar() {
+  aplicarModoLeituraUI();
   document.getElementById("dataInicio").value = estado.dataInicio || "";
   document.getElementById("tipoMensal").value = estado.tipoMensal || "mes";
   document.getElementById("mesRef").value = estado.mesRef || obterMesAtual();
@@ -823,24 +846,27 @@ function renderizar() {
     tag.className = "tag";
     const label = document.createElement("span");
     label.textContent = `${setor} (${qtd})`;
+    tag.append(label);
 
-    const btnEdit = document.createElement("button");
-    btnEdit.type = "button";
-    btnEdit.className = "tag-btn";
-    btnEdit.title = `Renomear setor "${setor}"`;
-    btnEdit.textContent = "✎";
-    btnEdit.dataset.editSetor = setor;
+    if (!modoSomenteLeitura) {
+      const btnEdit = document.createElement("button");
+      btnEdit.type = "button";
+      btnEdit.className = "tag-btn";
+      btnEdit.title = `Renomear setor "${setor}"`;
+      btnEdit.textContent = "✎";
+      btnEdit.dataset.editSetor = setor;
 
-    const btnDel = document.createElement("button");
-    btnDel.type = "button";
-    btnDel.className = "tag-btn tag-btn-del";
-    btnDel.title = `Excluir setor "${setor}"`;
-    btnDel.textContent = "×";
-    btnDel.dataset.delSetor = setor;
+      const btnDel = document.createElement("button");
+      btnDel.type = "button";
+      btnDel.className = "tag-btn tag-btn-del";
+      btnDel.title = `Excluir setor "${setor}"`;
+      btnDel.textContent = "×";
+      btnDel.dataset.delSetor = setor;
 
-    tag.append(label, btnEdit, btnDel);
+      tag.append(btnEdit, btnDel);
+    }
+
     listaSetores.appendChild(tag);
-
     selectSetor.add(new Option(setor, setor));
     selectFiltro.add(new Option(setor, setor));
   });
@@ -854,13 +880,18 @@ function renderizar() {
     tag.className = "tag tag-feriado";
     const lbl = document.createElement("span");
     lbl.textContent = `FE ${formatarDataBR(iso)}`;
-    const btnDel = document.createElement("button");
-    btnDel.type = "button";
-    btnDel.className = "tag-btn tag-btn-del";
-    btnDel.textContent = "×";
-    btnDel.title = "Remover feriado";
-    btnDel.dataset.delFeriado = iso;
-    tag.append(lbl, btnDel);
+    tag.append(lbl);
+
+    if (!modoSomenteLeitura) {
+      const btnDel = document.createElement("button");
+      btnDel.type = "button";
+      btnDel.className = "tag-btn tag-btn-del";
+      btnDel.textContent = "×";
+      btnDel.title = "Remover feriado";
+      btnDel.dataset.delFeriado = iso;
+      tag.append(btnDel);
+    }
+
     listaFeriados.appendChild(tag);
   });
 
@@ -886,13 +917,13 @@ function renderizar() {
           return `<th class="${cls}">${d}${i === 6 ? " (Fixo)" : ""}<br><small>${formatarDiaMes(iso)}</small></th>`;
         }).join("")}
         <th>Horas Sem.</th>
-        <th>Ações</th>
+        ${modoSomenteLeitura ? "" : "<th>Ações</th>"}
       </tr>
     `;
 
     visiveis.forEach((func) => {
       const { sem, sab, totalMin } = calcularHorasPeriodo(func, diasSemana);
-      const emEdicao = editandoId === func.id;
+      const emEdicao = !modoSomenteLeitura && editandoId === func.id;
       const setorOptions = setoresOrdenados
         .map((s) => `<option value="${escaparHTML(s)}" ${s === func.setor ? "selected" : ""}>${escaparHTML(s)}</option>`)
         .join("");
@@ -910,12 +941,24 @@ function renderizar() {
       const nomeEsc = escaparHTML(func.nome);
       const setorEsc = escaparHTML(func.setor);
 
+      const nomeCelula = emEdicao
+        ? `<input type="text" class="input-inline" data-edit="nome" value="${nomeEsc}" />`
+        : (modoSomenteLeitura
+          ? `<span class="nome-link">${nomeEsc}</span>${foraHtml}${erroHtml}`
+          : `<button type="button" class="nome-link" data-modal-edit="${func.id}" title="Clique para editar funcionário, horários ou afastamentos">${nomeEsc}</button>${foraHtml}${erroHtml}`);
+
+      const acoesCelula = modoSomenteLeitura ? "" : `
+        <td>
+          <div class="acoes-cell">
+            <button class="btn btn-secondary btn-sm" data-editar="${func.id}">${emEdicao ? "Salvar" : "Editar"}</button>
+            <button class="btn btn-danger btn-sm" data-del="${func.id}">Remover</button>
+          </div>
+        </td>
+      `;
+
       tr.innerHTML = `
         <td class="left">${emEdicao ? `<select class="select-inline" data-edit="setor">${setorOptions}</select>` : setorEsc}</td>
-        <td class="left">${emEdicao
-          ? `<input type="text" class="input-inline" data-edit="nome" value="${nomeEsc}" />`
-          : `<button type="button" class="nome-link" data-modal-edit="${func.id}" title="Clique para editar funcionário, horários ou afastamentos">${nomeEsc}</button>${foraHtml}${erroHtml}`
-        }</td>
+        <td class="left">${nomeCelula}</td>
         <td>${emEdicao ? `<select class="select-inline" data-edit="regime"><option value="42" ${func.regime === 42 ? "selected" : ""}>42h</option><option value="40" ${func.regime === 40 ? "selected" : ""}>40h</option></select>` : `${escaparHTML(func.regime)}h`}</td>
         <td class="horario-cell">${
           emEdicao
@@ -940,12 +983,7 @@ function renderizar() {
         <td>${minParaTexto(sem.trabalhadoMin)}<br><small>Sáb: ${minParaTexto(sab.trabalhadoMin)}</small></td>
         ${diasSemana.map((iso, idx) => renderizarCelulaDia(func, iso, idx === 6)).join("")}
         <td><strong>${minParaTexto(totalMin)}</strong></td>
-        <td>
-          <div class="acoes-cell">
-            <button class="btn btn-secondary btn-sm" data-editar="${func.id}">${emEdicao ? "Salvar" : "Editar"}</button>
-            <button class="btn btn-danger btn-sm" data-del="${func.id}">Remover</button>
-          </div>
-        </td>
+        ${acoesCelula}
       `;
       tbody.appendChild(tr);
     });
@@ -986,10 +1024,12 @@ function renderizar() {
       const nomeEsc = escaparHTML(func.nome);
       const setorEsc = escaparHTML(func.setor);
 
+      const nomeCelula = modoSomenteLeitura
+        ? `<span class="nome-link">${nomeEsc}</span>${foraHtml}${erroHtml}`
+        : `<button type="button" class="nome-link" data-modal-edit="${func.id}" title="Clique para editar funcionário, Acordo/CCT ou afastamentos">${nomeEsc}</button>${foraHtml}${erroHtml}`;
+
       tr.innerHTML = `
-        <td class="left col-sticky">
-          <button type="button" class="nome-link" data-modal-edit="${func.id}" title="Clique para editar funcionário, Acordo/CCT ou afastamentos">${nomeEsc}</button>${foraHtml}${erroHtml}
-        </td>
+        <td class="left col-sticky">${nomeCelula}</td>
         <td class="left">${setorEsc}</td>
         <td class="horario-compacto">
           Seg–Sex: ${escaparHTML(func.entrada)}–${escaparHTML(func.saida)} (${escaparHTML(func.intInicio)}–${escaparHTML(func.intFim)})<br>
@@ -1020,7 +1060,7 @@ function renderizar() {
       div.appendChild(ref);
     }
 
-    if (a.confirmar42Id) {
+    if (a.confirmar42Id && !modoSomenteLeitura) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "btn btn-secondary btn-sm";
@@ -1204,6 +1244,7 @@ function renderizarAusenciasModal() {
 }
 
 function abrirModalEditar(id) {
+  if (modoSomenteLeitura) return;
   const func = estado.funcionarios.find((f) => f.id === id);
   if (!func) return;
 
@@ -1238,6 +1279,7 @@ function abrirModalEditar(id) {
 }
 
 document.getElementById("btnAddAusencia").addEventListener("click", () => {
+  if (modoSomenteLeitura) return;
   const motivo = document.getElementById("novaAusenciaMotivo").value.trim();
   const dataSaida = document.getElementById("novaAusenciaSaida").value;
   const dataRetorno = document.getElementById("novaAusenciaRetorno").value;
@@ -1261,6 +1303,7 @@ document.getElementById("btnAddAusencia").addEventListener("click", () => {
 });
 
 document.getElementById("listaAusenciasModal").addEventListener("click", (e) => {
+  if (modoSomenteLeitura) return;
   const btn = e.target.closest("button[data-del-ausencia]");
   if (!btn) return;
   const idx = Number(btn.dataset.delAusencia);
@@ -1270,6 +1313,7 @@ document.getElementById("listaAusenciasModal").addEventListener("click", (e) => 
 
 document.getElementById("formModalEditar").addEventListener("submit", (e) => {
   e.preventDefault();
+  if (modoSomenteLeitura) return;
   const id = Number(document.getElementById("editFuncId").value);
   const func = estado.funcionarios.find((f) => f.id === id);
   if (!func) return;
@@ -1296,6 +1340,7 @@ document.getElementById("formModalEditar").addEventListener("submit", (e) => {
 });
 
 document.getElementById("btnExcluirModal").addEventListener("click", () => {
+  if (modoSomenteLeitura) return;
   const id = Number(document.getElementById("editFuncId").value);
   const func = estado.funcionarios.find((f) => f.id === id);
   if (!func || !confirm(`Remover "${func.nome}" da escala?`)) return;
@@ -1327,6 +1372,7 @@ document.getElementById("filtroSetor").addEventListener("change", (e) => {
 
 // Feriados por data real
 document.getElementById("btnAddFeriado").addEventListener("click", () => {
+  if (modoSomenteLeitura) return;
   const iso = document.getElementById("inputFeriadoData").value;
   if (!iso) return;
   if (!estado.feriados.includes(iso)) {
@@ -1344,6 +1390,7 @@ document.getElementById("btnAddFeriado").addEventListener("click", () => {
 });
 
 document.getElementById("listaFeriados").addEventListener("click", (e) => {
+  if (modoSomenteLeitura) return;
   const btn = e.target.closest("button[data-del-feriado]");
   if (!btn) return;
   const iso = btn.dataset.delFeriado;
@@ -1359,6 +1406,7 @@ document.getElementById("listaFeriados").addEventListener("click", (e) => {
 
 // Editar / Excluir Setor
 document.getElementById("listaSetores").addEventListener("click", (e) => {
+  if (modoSomenteLeitura) return;
   const editBtn = e.target.closest("button[data-edit-setor]");
   if (editBtn) {
     const antigo = editBtn.dataset.editSetor;
@@ -1414,6 +1462,7 @@ document.getElementById("listaSetores").addEventListener("click", (e) => {
 // Adicionar setor em lote
 document.getElementById("formSetor").addEventListener("submit", (e) => {
   e.preventDefault();
+  if (modoSomenteLeitura) return;
   const nome = document.getElementById("setorNome").value.trim();
   const qtd = Math.max(1, Number(document.getElementById("setorQtd").value));
   const regime = Number(document.getElementById("setorRegime").value);
@@ -1447,6 +1496,7 @@ document.getElementById("formSetor").addEventListener("submit", (e) => {
 // Adicionar funcionário individual
 document.getElementById("formFunc").addEventListener("submit", (e) => {
   e.preventDefault();
+  if (modoSomenteLeitura) return;
   const nome = document.getElementById("funcNome").value.trim();
   const setor = document.getElementById("funcSetor").value;
   const regime = Number(document.getElementById("funcRegime").value);
@@ -1476,6 +1526,8 @@ document.getElementById("formFunc").addEventListener("submit", (e) => {
 
 // Cliques na tabela
 document.getElementById("tbodyEscala").addEventListener("click", (e) => {
+  if (modoSomenteLeitura) return;
+
   const modalBtn = e.target.closest("button[data-modal-edit]");
   if (modalBtn) {
     abrirModalEditar(Number(modalBtn.dataset.modalEdit));
@@ -1491,7 +1543,6 @@ document.getElementById("tbodyEscala").addEventListener("click", (e) => {
 
     const atual = getStatusDia(func, iso);
     if (diaSemanaIndex(iso) === 6) {
-      // No domingo fixo, só alterna entre F e "-"
       setStatusDia(func, iso, atual === "-" ? "F" : "-");
     } else {
       const ordem = ["T", "F", "FE", "-"];
@@ -1545,6 +1596,7 @@ document.getElementById("tbodyEscala").addEventListener("click", (e) => {
 
 // Confirmar Acordo/CCT individualmente no Auditor Legal
 document.getElementById("painelAlertas").addEventListener("click", (e) => {
+  if (modoSomenteLeitura) return;
   const btn = e.target.closest("button[data-confirmar42]");
   if (!btn) return;
   const func = estado.funcionarios.find((f) => f.id === Number(btn.dataset.confirmar42));
@@ -1559,7 +1611,7 @@ document.getElementById("dataInicio").addEventListener("change", (e) => {
   if (!e.target.value) return;
   estado.dataInicio = e.target.value;
   estado.mesRef = e.target.value.slice(0, 7);
-  salvarEstado();
+  if (!modoSomenteLeitura) salvarEstado();
   renderizar();
 });
 
@@ -1569,14 +1621,14 @@ document.getElementById("tipoMensal").addEventListener("change", (e) => {
     estado.periodoInicio = `${estado.mesRef}-01`;
     estado.periodoFim = somarDias(estado.periodoInicio, 29);
   }
-  salvarEstado();
+  if (!modoSomenteLeitura) salvarEstado();
   renderizar();
 });
 
 document.getElementById("mesRef").addEventListener("change", (e) => {
   if (!e.target.value) return;
   estado.mesRef = e.target.value;
-  salvarEstado();
+  if (!modoSomenteLeitura) salvarEstado();
   renderizar();
 });
 
@@ -1593,7 +1645,7 @@ function aplicarPeriodoValidado(ini, fim) {
 
   estado.periodoInicio = ini;
   estado.periodoFim = dataFim;
-  salvarEstado();
+  if (!modoSomenteLeitura) salvarEstado();
   renderizar();
 }
 
@@ -1674,10 +1726,12 @@ document.getElementById("btnBackupJson").addEventListener("click", () => {
 
 // Restaurar JSON
 document.getElementById("btnImportarJson").addEventListener("click", () => {
+  if (modoSomenteLeitura) return;
   document.getElementById("inputImportarJson").click();
 });
 
 document.getElementById("inputImportarJson").addEventListener("change", (e) => {
+  if (modoSomenteLeitura) return;
   const file = e.target.files?.[0];
   if (!file) return;
   const reader = new FileReader();
@@ -1700,6 +1754,7 @@ document.getElementById("inputImportarJson").addEventListener("change", (e) => {
 
 // Limpar Tudo
 document.getElementById("btnLimpar").addEventListener("click", () => {
+  if (modoSomenteLeitura) return;
   if (!confirm("Apagar todos os setores, feriados e funcionários cadastrados?")) return;
   localStorage.removeItem(STORAGE_KEY);
   localStorage.removeItem(LEGACY_STORAGE_KEY);
@@ -1721,9 +1776,12 @@ function iniciarSincronizacao() {
       if (snapshot.exists()) {
         estado = migrarFormatoSeNecessario(snapshot.data());
         localStorage.setItem(STORAGE_KEY, JSON.stringify(estado));
-        atualizarStatusNuvem("Sincronizado com Firebase", "ok");
+        atualizarStatusNuvem(
+          modoSomenteLeitura ? "Sincronizado (somente leitura)" : "Sincronizado com Firebase",
+          "ok"
+        );
         renderizar();
-      } else if (!carregadoDaNuvem) {
+      } else if (!carregadoDaNuvem && !modoSomenteLeitura) {
         carregadoDaNuvem = true;
         salvarEstado();
       }
@@ -1786,28 +1844,54 @@ document.getElementById("btnSair").addEventListener("click", async () => {
     unsubscribeFirestore();
     unsubscribeFirestore = null;
   }
+  pararPainelUsuarios();
+  modoSomenteLeitura = false;
   limparSessaoVisual();
   await signOut(auth);
 });
 
-// Sessão do usuário
-onAuthStateChanged(auth, (user) => {
+// Sessão do usuário e validação de papel na coleção "usuarios"
+onAuthStateChanged(auth, async (user) => {
   const telaLogin = document.getElementById("telaLogin");
   const btnSair = document.getElementById("btnSair");
   const userBadge = document.getElementById("usuarioLogado");
 
   if (user) {
-    telaLogin.hidden = true;
-    btnSair.hidden = false;
-    userBadge.textContent = user.email || "";
-    userBadge.hidden = !user.email;
-    iniciarSincronizacao();
+    try {
+      const papel = await obterPapelUsuario(user.email);
+      if (!papel) {
+        mostrarMsgLogin("Seu e-mail não está autorizado na lista de usuários.", "erro");
+        await signOut(auth);
+        return;
+      }
+
+      modoSomenteLeitura = papel !== "editor";
+      telaLogin.hidden = true;
+      btnSair.hidden = false;
+      userBadge.textContent = user.email || "";
+      userBadge.hidden = !user.email;
+      aplicarModoLeituraUI();
+      iniciarSincronizacao();
+
+      if (!modoSomenteLeitura) {
+        iniciarPainelUsuarios(user.email);
+      } else {
+        pararPainelUsuarios();
+      }
+    } catch (err) {
+      console.error("Erro ao validar permissão:", err);
+      mostrarMsgLogin("Erro ao verificar suas permissões no Firebase.", "erro");
+      await signOut(auth);
+    }
   } else {
     if (unsubscribeFirestore) {
       unsubscribeFirestore();
       unsubscribeFirestore = null;
     }
+    pararPainelUsuarios();
+    modoSomenteLeitura = false;
     limparSessaoVisual();
+    aplicarModoLeituraUI();
     telaLogin.hidden = false;
     btnSair.hidden = true;
     userBadge.textContent = "";

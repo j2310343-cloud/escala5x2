@@ -3,6 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Gestor de Escala de Trabalho 5x2 (semanal, mensal e por período) com Auditor Legal CLT / EC nº 141/2026 e impressão A4." />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com wss://*.firebaseio.com https://www.gstatic.com ws://127.0.0.1:5500; base-uri 'self';" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%230f172a'/%3E%3Ctext x='50%25' y='55%25' font-family='sans-serif' font-size='26' font-weight='700' fill='%2322c55e' text-anchor='middle' dominant-baseline='middle'%3E5x2%3C/text%3E%3C/svg%3E" />
   <title>Gestor de Escala 5x2 (Semanal / Mensal) - CLT</title>
   <link rel="stylesheet" href="style.css" />
 </head>
@@ -10,11 +13,11 @@
   <!-- Tela de Login -->
   <div id="telaLogin" class="login-overlay no-print">
     <div class="login-card">
-      <h1>Gestor de Escala 5x2</h1>
+      <h2>Gestor de Escala 5x2</h2>
       <p>Acesso restrito — entre com seu e-mail e senha</p>
       <form id="formLogin" class="form-stack">
-        <input type="email" id="loginEmail" placeholder="E-mail" required autocomplete="username" />
-        <input type="password" id="loginSenha" placeholder="Senha" required autocomplete="current-password" />
+        <input type="email" id="loginEmail" placeholder="E-mail" aria-label="E-mail" required autocomplete="username" />
+        <input type="password" id="loginSenha" placeholder="Senha" aria-label="Senha" required autocomplete="current-password" />
         <button type="submit" class="btn btn-primary" id="btnEntrar">Entrar</button>
         <button type="button" class="btn-link" id="btnEsqueciSenha">Esqueci minha senha</button>
         <p id="loginMsg" class="login-msg" hidden></p>
@@ -29,34 +32,154 @@
       <div class="status-row">
         <span id="statusNuvem" class="cloud-badge">Aguardando login...</span>
         <span id="usuarioLogado" class="user-badge" hidden></span>
+        <span id="badgeSomenteLeitura" class="readonly-badge" hidden>Somente leitura</span>
       </div>
     </div>
     <div class="topbar-actions">
-      <div class="view-toggle" role="group" aria-label="Alternar visão">
-        <button id="btnViewSemanal" class="toggle-btn active" type="button">Semanal</button>
-        <button id="btnViewMensal" class="toggle-btn" type="button">Mensal</button>
+      <div class="topbar-group">
+        <div class="view-toggle" role="group" aria-label="Alternar visão">
+          <button id="btnViewSemanal" class="toggle-btn active" type="button">Semanal</button>
+          <button id="btnViewMensal" class="toggle-btn" type="button">Mensal</button>
+        </div>
+        <button id="btnGerar" class="btn btn-primary" type="button" data-admin-only>Distribuir Folgas (Seg–Sáb)</button>
+        <button id="btnVisualizarA4" class="btn btn-success" type="button">Visualizar / Imprimir A4</button>
       </div>
-      <button id="btnGerar" class="btn btn-primary" type="button">Distribuir Folgas (Seg–Sáb)</button>
-      <button id="btnVisualizarA4" class="btn btn-success" type="button">Visualizar / Imprimir A4</button>
-      <button id="btnExportar" class="btn btn-secondary" type="button">CSV</button>
-      <button id="btnBackupJson" class="btn btn-secondary" type="button" title="Baixar backup JSON">Backup</button>
-      <button id="btnImportarJson" class="btn btn-secondary" type="button" title="Restaurar backup JSON">Restaurar</button>
-      <input type="file" id="inputImportarJson" accept=".json,application/json" hidden />
-      <button id="btnLimpar" class="btn btn-danger" type="button">Limpar</button>
-      <button id="btnSair" class="btn btn-secondary" type="button" hidden>Sair</button>
+      <div class="topbar-group">
+        <button id="btnExportar" class="btn btn-secondary" type="button">CSV</button>
+        <button id="btnBackupJson" class="btn btn-secondary" type="button" title="Baixar backup JSON">Backup</button>
+        <button id="btnImportarJson" class="btn btn-secondary" type="button" title="Restaurar backup JSON" data-admin-only>Restaurar</button>
+        <input type="file" id="inputImportarJson" accept=".json,application/json" hidden />
+        <button id="btnLimpar" class="btn btn-danger" type="button" data-admin-only>Limpar</button>
+        <button id="btnAbrirUsuarios" class="btn btn-secondary" type="button" data-admin-only>Usuários</button>
+        <button id="btnSair" class="btn btn-secondary" type="button" hidden>Sair</button>
+      </div>
     </div>
   </header>
 
   <main class="container no-print">
     <!-- Configuração -->
     <section class="grid-2">
-      <div class="card">
-        <h2>1. Setores e Quantitativo (Em Lote)</h2>
-        <form id="formSetor" class="form-stack">
+      <details class="card card-collapsible" data-admin-only>
+        <summary>1. Setores e Quantitativo (Em Lote)</summary>
+        <div class="collapsible-body">
+          <form id="formSetor" class="form-stack">
+            <div class="form-row">
+              <input type="text" id="setorNome" placeholder="Ex: Atendimento, Técnico, Vendas" aria-label="Nome do setor" required />
+              <input type="number" id="setorQtd" min="1" max="50" value="4" title="Quantidade de funcionários" aria-label="Quantidade de funcionários" required />
+              <select id="setorRegime" title="Carga horária semanal" aria-label="Regime semanal do setor">
+                <option value="42" selected>42h (8h24/dia)</option>
+                <option value="40">40h (8h00/dia)</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label class="field-sm">
+                <span>Seg–Sex Ent.</span>
+                <input type="time" id="setorEntrada" value="08:00" required />
+              </label>
+              <label class="field-sm">
+                <span>Início Int.</span>
+                <input type="time" id="setorIntInicio" value="12:00" required />
+              </label>
+              <label class="field-sm">
+                <span>Fim Int.</span>
+                <input type="time" id="setorIntFim" value="14:00" required />
+              </label>
+              <label class="field-sm">
+                <span>Saída</span>
+                <input type="time" id="setorSaida" value="18:24" required />
+              </label>
+            </div>
+            <div class="form-row">
+              <label class="field-sm">
+                <span>Sáb Ent.</span>
+                <input type="time" id="setorSabEntrada" value="08:00" required />
+              </label>
+              <label class="field-sm">
+                <span>Sáb Int. Início</span>
+                <input type="time" id="setorSabIntInicio" value="12:00" required />
+              </label>
+              <label class="field-sm">
+                <span>Sáb Int. Fim</span>
+                <input type="time" id="setorSabIntFim" value="13:00" required />
+              </label>
+              <label class="field-sm">
+                <span>Sáb Saída</span>
+                <input type="time" id="setorSabSaida" value="17:24" required />
+              </label>
+              <button type="submit" class="btn btn-primary">Adicionar Setor</button>
+            </div>
+          </form>
+          <div id="listaSetores" class="tags"></div>
+        </div>
+      </details>
+
+      <details class="card card-collapsible">
+        <summary>2. Período, Filtro e Feriados (Datas Reais)</summary>
+        <div class="collapsible-body">
           <div class="form-row">
-            <input type="text" id="setorNome" placeholder="Ex: Atendimento, Técnico, Vendas" required />
-            <input type="number" id="setorQtd" min="1" max="50" value="4" title="Quantidade de funcionários" required />
-            <select id="setorRegime" title="Carga horária semanal">
+            <label class="field" id="wrapDataInicio">
+              <span>Início da Semana (Segunda)</span>
+              <input type="date" id="dataInicio" />
+            </label>
+            <label class="field" id="wrapTipoMensal" hidden style="max-width: 165px;">
+              <span>Modo Mensal</span>
+              <select id="tipoMensal">
+                <option value="mes">Mês fechado</option>
+                <option value="periodo">Por período (máx. 31d)</option>
+              </select>
+            </label>
+            <label class="field" id="wrapMesRef" hidden>
+              <span>Mês de Referência</span>
+              <input type="month" id="mesRef" />
+            </label>
+            <label class="field" id="wrapPeriodoIni" hidden>
+              <span>Data Inicial</span>
+              <input type="date" id="periodoInicio" />
+            </label>
+            <label class="field" id="wrapPeriodoFim" hidden>
+              <span>Data Final (máx. 31 dias)</span>
+              <input type="date" id="periodoFim" />
+            </label>
+            <label class="field">
+              <span>Filtrar Setor (Tela e A4)</span>
+              <select id="filtroSetor">
+                <option value="TODOS">Todos os setores</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="form-row" style="margin-top: 0.7rem;" data-admin-only>
+            <label class="field">
+              <span>Adicionar Feriado (data real)</span>
+              <input type="date" id="inputFeriadoData" />
+            </label>
+            <button type="button" id="btnAddFeriado" class="btn btn-secondary">Marcar FE</button>
+          </div>
+          <div id="listaFeriados" class="tags"></div>
+
+          <p class="hint">
+            <strong>Regras aplicadas:</strong>
+            <span class="badge badge-F">Dom</span> é <strong>folga fixa</strong> para todos.
+            De <strong>Seg a Sáb</strong>, clique em qualquer célula para alternar
+            <span class="badge badge-T">T</span> /
+            <span class="badge badge-F">F</span> /
+            <span class="badge badge-FE">FE</span> /
+            <span class="badge badge-FORA">-</span>.
+            O <strong>-</strong> marcado por clique pode ser revertido na hora; já o <strong>-</strong> de um período cadastrado no modal só sai removendo o período ao clicar no <strong>nome</strong> do funcionário.
+          </p>
+        </div>
+      </details>
+    </section>
+
+    <!-- Funcionário Individual -->
+    <details class="card card-collapsible" data-admin-only>
+      <summary>3. Adicionar Funcionário Individual (Horário Próprio)</summary>
+      <div class="collapsible-body">
+        <form id="formFunc" class="form-stack">
+          <div class="form-row">
+            <input type="text" id="funcNome" placeholder="Nome do funcionário" aria-label="Nome do funcionário" required />
+            <select id="funcSetor" aria-label="Setor do funcionário" required></select>
+            <select id="funcRegime" aria-label="Regime semanal do funcionário">
               <option value="42" selected>42h (8h24/dia)</option>
               <option value="40">40h (8h00/dia)</option>
             </select>
@@ -64,149 +187,41 @@
           <div class="form-row">
             <label class="field-sm">
               <span>Seg–Sex Ent.</span>
-              <input type="time" id="setorEntrada" value="08:00" required />
+              <input type="time" id="funcEntrada" value="09:00" required />
             </label>
             <label class="field-sm">
               <span>Início Int.</span>
-              <input type="time" id="setorIntInicio" value="12:00" required />
+              <input type="time" id="funcIntInicio" value="12:30" required />
             </label>
             <label class="field-sm">
               <span>Fim Int.</span>
-              <input type="time" id="setorIntFim" value="14:00" required />
+              <input type="time" id="funcIntFim" value="13:30" required />
             </label>
             <label class="field-sm">
               <span>Saída</span>
-              <input type="time" id="setorSaida" value="18:24" required />
+              <input type="time" id="funcSaida" value="18:24" required />
             </label>
-          </div>
-          <div class="form-row">
             <label class="field-sm">
               <span>Sáb Ent.</span>
-              <input type="time" id="setorSabEntrada" value="08:00" required />
+              <input type="time" id="funcSabEntrada" value="08:00" required />
             </label>
             <label class="field-sm">
               <span>Sáb Int. Início</span>
-              <input type="time" id="setorSabIntInicio" value="12:00" required />
+              <input type="time" id="funcSabIntInicio" value="12:00" required />
             </label>
             <label class="field-sm">
               <span>Sáb Int. Fim</span>
-              <input type="time" id="setorSabIntFim" value="13:00" required />
+              <input type="time" id="funcSabIntFim" value="13:00" required />
             </label>
             <label class="field-sm">
               <span>Sáb Saída</span>
-              <input type="time" id="setorSabSaida" value="17:24" required />
+              <input type="time" id="funcSabSaida" value="17:24" required />
             </label>
-            <button type="submit" class="btn btn-primary">Adicionar Setor</button>
+            <button type="submit" class="btn btn-secondary">Incluir</button>
           </div>
         </form>
-        <div id="listaSetores" class="tags"></div>
       </div>
-
-      <div class="card">
-        <h2>2. Período, Filtro e Feriados (Datas Reais)</h2>
-        <div class="form-row">
-          <label class="field" id="wrapDataInicio">
-            <span>Início da Semana (Segunda)</span>
-            <input type="date" id="dataInicio" />
-          </label>
-          <label class="field" id="wrapTipoMensal" hidden style="max-width: 165px;">
-            <span>Modo Mensal</span>
-            <select id="tipoMensal">
-              <option value="mes">Mês fechado</option>
-              <option value="periodo">Por período (máx. 31d)</option>
-            </select>
-          </label>
-          <label class="field" id="wrapMesRef" hidden>
-            <span>Mês de Referência</span>
-            <input type="month" id="mesRef" />
-          </label>
-          <label class="field" id="wrapPeriodoIni" hidden>
-            <span>Data Inicial</span>
-            <input type="date" id="periodoInicio" />
-          </label>
-          <label class="field" id="wrapPeriodoFim" hidden>
-            <span>Data Final (máx. 31 dias)</span>
-            <input type="date" id="periodoFim" />
-          </label>
-          <label class="field">
-            <span>Filtrar Setor (Tela e A4)</span>
-            <select id="filtroSetor">
-              <option value="TODOS">Todos os setores</option>
-            </select>
-          </label>
-        </div>
-
-        <div class="form-row" style="margin-top: 0.7rem;">
-          <label class="field">
-            <span>Adicionar Feriado (data real)</span>
-            <input type="date" id="inputFeriadoData" />
-          </label>
-          <button type="button" id="btnAddFeriado" class="btn btn-secondary">Marcar FE</button>
-        </div>
-        <div id="listaFeriados" class="tags"></div>
-
-        <p class="hint">
-          <strong>Regras aplicadas:</strong>
-          <span class="badge badge-F">Dom</span> é <strong>folga fixa</strong> para todos.
-          De <strong>Seg a Sáb</strong>, clique em qualquer célula para alternar
-          <span class="badge badge-T">T</span> /
-          <span class="badge badge-F">F</span> /
-          <span class="badge badge-FE">FE</span> /
-          <span class="badge badge-FORA">-</span>.
-          Clique no <strong>nome</strong> para editar horários, Acordo/CCT ou múltiplos períodos fora da escala.
-        </p>
-      </div>
-    </section>
-
-    <!-- Funcionário Individual -->
-    <section class="card">
-      <h2>3. Adicionar Funcionário Individual (Horário Próprio)</h2>
-      <form id="formFunc" class="form-stack">
-        <div class="form-row">
-          <input type="text" id="funcNome" placeholder="Nome do funcionário" required />
-          <select id="funcSetor" required></select>
-          <select id="funcRegime">
-            <option value="42" selected>42h (8h24/dia)</option>
-            <option value="40">40h (8h00/dia)</option>
-          </select>
-        </div>
-        <div class="form-row">
-          <label class="field-sm">
-            <span>Seg–Sex Ent.</span>
-            <input type="time" id="funcEntrada" value="09:00" required />
-          </label>
-          <label class="field-sm">
-            <span>Início Int.</span>
-            <input type="time" id="funcIntInicio" value="12:30" required />
-          </label>
-          <label class="field-sm">
-            <span>Fim Int.</span>
-            <input type="time" id="funcIntFim" value="13:30" required />
-          </label>
-          <label class="field-sm">
-            <span>Saída</span>
-            <input type="time" id="funcSaida" value="18:24" required />
-          </label>
-          <label class="field-sm">
-            <span>Sáb Ent.</span>
-            <input type="time" id="funcSabEntrada" value="08:00" required />
-          </label>
-          <label class="field-sm">
-            <span>Sáb Int. Início</span>
-            <input type="time" id="funcSabIntInicio" value="12:00" required />
-          </label>
-          <label class="field-sm">
-            <span>Sáb Int. Fim</span>
-            <input type="time" id="funcSabIntFim" value="13:00" required />
-          </label>
-          <label class="field-sm">
-            <span>Sáb Saída</span>
-            <input type="time" id="funcSabSaida" value="17:24" required />
-          </label>
-          <button type="submit" class="btn btn-secondary">Incluir</button>
-        </div>
-      </form>
-    </section>
+    </details>
 
     <!-- Tabela da Escala -->
     <section class="card">
@@ -318,6 +333,40 @@
       </div>
     </div>
     <div id="folhaA4" class="folha-a4"></div>
+  </div>
+
+  <!-- Modal de Gerenciamento de Usuários (apenas Editores) -->
+  <div id="modalUsuarios" class="modal-backdrop no-print" hidden>
+    <div class="modal-card">
+      <h2>Usuários e Permissões</h2>
+      <p class="hint" style="margin-top:0; margin-bottom:0.75rem;">
+        O controle abaixo define quem pode <strong>editar</strong> ou apenas <strong>visualizar</strong> a escala no Firebase. Lembre de criar o e-mail e senha também em <em>Authentication → Users</em>.
+      </p>
+      <form id="formUsuario" class="form-stack">
+        <div class="form-row">
+          <label class="field">
+            <span>Nome</span>
+            <input type="text" id="usrNome" placeholder="Ex.: Maria (RH)" />
+          </label>
+          <label class="field">
+            <span>E-mail</span>
+            <input type="email" id="usrEmail" placeholder="email@empresa.com" required />
+          </label>
+          <label class="field" style="max-width: 140px;">
+            <span>Permissão</span>
+            <select id="usrPapel">
+              <option value="leitor">Leitor</option>
+              <option value="editor">Editor</option>
+            </select>
+          </label>
+          <button type="submit" class="btn btn-primary" style="height: 36px;">Salvar</button>
+        </div>
+      </form>
+      <div id="listaUsuarios" class="usuarios-lista"></div>
+      <div class="modal-actions" style="justify-content: flex-end;">
+        <button type="button" id="btnFecharUsuarios" class="btn btn-secondary">Fechar</button>
+      </div>
+    </div>
   </div>
 
   <script type="module" src="app.js"></script>
